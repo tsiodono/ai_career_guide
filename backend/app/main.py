@@ -1,6 +1,6 @@
 """FastAPI entry point for the AI Career Guide demo."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 from pydantic import BaseModel
@@ -14,4 +14,4 @@ app = FastAPI(
 @app.get("/health")
 def health_check() -> dict[str,str]:
     """Health check endpoint."""
-    return {"status": "ok", "timestamp": datetime.utcnow().isoformat()}
+    return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}
