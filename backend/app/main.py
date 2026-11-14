@@ -15,6 +15,18 @@ app = FastAPI(
 
 sessions: dict[str, dict[str, object]] = {}
 
+def get_current_session(x_session_id: str = Header(..., alias="X-Session-ID"),) -> str:
+    if x_session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return x_session_id
+
+@app.get("/sessions/current")
+def read_current_session(
+    session_id: str = Depends(get_current_session),
+) -> dict[str, str]:
+    return {"session_id": session_id, "status": "active"}
+
+
 @app.get("/health")
 def health_check() -> dict[str,str]:
     """Health check endpoint."""
