@@ -13,6 +13,9 @@ import os
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from app.agents.career_analyst import analyze_career_interests
+from app.schemas import CareerAnalysisResult
+
 load_dotenv()
 
 client = OpenAI()
@@ -59,9 +62,10 @@ def create_session() -> dict[str, str]:
     sessions[session_id] = {"job_postings":[]}
     return {"session_id": session_id}
 
+
+
 class JobPostingInput(BaseModel):
     text: str
-
 
 @app.post("/sessions/current/job-postings")
 def add_job_posting(
@@ -84,3 +88,27 @@ def add_job_posting(
     ],
     })
     return {"saved_count": len(sessions[session_id]["job_postings"])}
+
+@app.post(
+    "/sessions/current/career-analysis",
+    response_model=CareerAnalysisResult,
+)
+def create_career_analysis(
+    session_id: str = Depends(get_current_session),
+) -> CareerAnalysisResult:
+    job_postings = sessions[session_id]["job_postings"]
+
+    if not job_postings:
+        raise HTTPException(
+            status_code=400,
+            detail="Add at least one job posting before running the analysis.",
+        )
+
+    result = analyze_career_interests(
+        client=client,
+        model=MODEL_NAME,
+        job_postings=job_postings,
+    )
+
+    sessions[session_id]["career_analysis"] = result.model_dump(mode="json")
+    return result
