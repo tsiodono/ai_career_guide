@@ -94,9 +94,11 @@ def add_job_posting(
     response_model=CareerAnalysisResult,
 )
 def create_career_analysis(
+    request: CareerAnswersInput,
     session_id: str = Depends(get_current_session),
 ) -> CareerAnalysisResult:
-    job_postings = sessions[session_id]["job_postings"]
+    session = sessions[session_id]
+    job_postings = sessions["job_postings"]
 
     if not job_postings:
         raise HTTPException(
@@ -104,10 +106,40 @@ def create_career_analysis(
             detail="Add at least one job posting before running the analysis.",
         )
 
+    previous_analysis = session.get("career_analysis")
+
+    if request.answers and previous_analysis is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Run the Career Analysis first before submitting answers.",
+        )
+
+    if request.answers:
+        current_question_ids = {
+            question["id"] for question in previous_analysis["questions"]
+        }
+        submitted_ids = {answer.question_id for answer in request.answers}
+
+        if not submitted_ids.issubset(current_question_ids):
+            raise HTTPException(
+                status_code=400,
+                detail="An answer refers to a question that was not asked.",
+            )
+
+    saved_answers = session.setdefault("career_answers", {})
+    for answer in request.answers:
+        saved_answers[answer.question_id] = answer.answer
+
+    user_answers = [
+        f"{question_id}: {answer_text}"
+        for question_id, answer_text in saved_answers.items()
+    ]
+
     result = analyze_career_interests(
         client=client,
         model=MODEL_NAME,
         job_postings=job_postings,
+        user_answers=user_answers
     )
 
     sessions[session_id]["career_analysis"] = result.model_dump(mode="json")
