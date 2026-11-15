@@ -26,6 +26,13 @@ def read_current_session(
 ) -> dict[str, str]:
     return {"session_id": session_id, "status": "active"}
 
+@app.delete("/sessions/current")
+def reset_current_session(
+    session_id: str = Depends(get_current_session),
+) -> dict[str, str]:
+    del sessions[session_id]
+    return {"status": "deleted"}
+
 
 @app.get("/health")
 def health_check() -> dict[str,str]:
