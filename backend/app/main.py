@@ -9,6 +9,18 @@ from secrets import token_urlsafe
 from typing import Any
 from uuid import uuid4
 
+import os
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv()
+
+client = OpenAI()
+MODEL_NAME = os.getenv("OPENAI_MODEL")
+
+if not MODEL_NAME:
+    raise RuntimeError("OPENAI_MODEL is missing from the environment.")
+
 app = FastAPI(
     title="AI Career Guide API",
     description="Backend API for the single-user career roadmap demo.",
