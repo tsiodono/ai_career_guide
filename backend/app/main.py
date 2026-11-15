@@ -67,6 +67,14 @@ def create_session() -> dict[str, str]:
 class JobPostingInput(BaseModel):
     text: str
 
+class CareerAnswer(BaseModel):
+    question_id: str
+    answer: str
+
+
+class CareerAnswersInput(BaseModel):
+    answers: list[CareerAnswer]
+
 @app.post("/sessions/current/job-postings")
 def add_job_posting(
     posting: JobPostingInput,
@@ -145,10 +153,3 @@ def create_career_analysis(
     sessions[session_id]["career_analysis"] = result.model_dump(mode="json")
     return result
 
-class CareerAnswer(BaseModel):
-    question_id: str
-    answer: str
-
-
-class CareerAnswersInput(BaseModel):
-    answers: list[CareerAnswer]
