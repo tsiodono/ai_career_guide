@@ -112,3 +112,11 @@ def create_career_analysis(
 
     sessions[session_id]["career_analysis"] = result.model_dump(mode="json")
     return result
+
+class CareerAnswer(BaseModel):
+    question_id: str
+    answer: str
+
+
+class CareerAnswersInput(BaseModel):
+    answers: list[CareerAnswer]
