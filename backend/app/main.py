@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from secrets import token_urlsafe
 from typing import Any
+from uuid import uuid4
 
 app = FastAPI(
     title="AI Career Guide API",
@@ -55,5 +56,19 @@ def add_job_posting(
     posting: JobPostingInput,
     session_id: str = Depends(get_current_session),
 ) -> dict[str, int]:
-    sessions[session_id]["job_postings"].append(posting.text)
+    document_id = str(uuid4())
+    paragraphs = [
+    paragraph.strip()
+    for paragraph in posting.text.split("\n\n")
+    if paragraph.strip()
+    ]
+
+    sessions[session_id]["job_postings"].append({"document_id": document_id,"excerpts": [
+        {
+            "excerpt_id": f"{document_id}-p{index}",
+            "excerpt": paragraph,
+        }
+        for index, paragraph in enumerate(paragraphs, start=1)
+    ],
+    })
     return {"saved_count": len(sessions[session_id]["job_postings"])}
