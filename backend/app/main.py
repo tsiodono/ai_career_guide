@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 from pydantic import BaseModel
 
 from secrets import token_urlsafe
+from typing import Any
 
 app = FastAPI(
     title="AI Career Guide API",
@@ -13,7 +14,7 @@ app = FastAPI(
     version="0.1.0",
 )
 
-sessions: dict[str, dict[str, object]] = {}
+sessions: dict[str, dict[str, Any]] = {}
 
 def get_current_session(x_session_id: str = Header(..., alias="X-Session-ID"),) -> str:
     if x_session_id not in sessions:
@@ -42,5 +43,17 @@ def health_check() -> dict[str,str]:
 @app.post("/sessions", status_code=201)
 def create_session() -> dict[str, str]:
     session_id = token_urlsafe(16)
-    sessions[session_id] = {}
+    sessions[session_id] = {"job_postings":[]}
     return {"session_id": session_id}
+
+class JobPostingInput(BaseModel):
+    text: str
+
+
+@app.post("/sessions/current/job-postings")
+def add_job_posting(
+    posting: JobPostingInput,
+    session_id: str = Depends(get_current_session),
+) -> dict[str, int]:
+    sessions[session_id]["job_postings"].append(posting.text)
+    return {"saved_count": len(sessions[session_id]["job_postings"])}
