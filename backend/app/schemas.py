@@ -40,7 +40,7 @@ class CareerRequirement(SchemaModel):
     description: str
     importance: Literal["required", "preferred", "unspecified"]
     prevalence: Literal["recurring", "single_posting", "unclear"]
-    source_evidence: list[EvidenceReference]
+    source_document_ids: list[str]
 
 
 # ---------------------------------------------------------------------------
@@ -69,7 +69,7 @@ class CareerAnalysisResult(SchemaModel):
     status: Literal["needs_clarification", "ready_to_confirm"]
     questions: list[CareerQuestion]
     summary: CareerInterestsSummary | None
-    source_evidence: list[EvidenceReference]
+    source_document_ids: list[str]
     uncertainties: list[str]
 
     @model_validator(mode="after")
