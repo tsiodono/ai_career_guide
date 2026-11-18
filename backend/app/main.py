@@ -1,26 +1,31 @@
 """FastAPI entry point for the AI Career Guide demo."""
 
+from copy import deepcopy
 from datetime import datetime, timezone
-
-from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
-from pydantic import BaseModel
-
+import os
 from secrets import token_urlsafe
+from threading import RLock
 from typing import Any
 from uuid import uuid4
 
-import os
 from dotenv import load_dotenv
-from openai import OpenAI
+from fastapi import Depends, FastAPI, Header, HTTPException
+from openai import APITimeoutError, OpenAI, OpenAIError
 
 from app.agents.career_analyst import analyze_career_interests
-from app.schemas import CareerAnalysisResult
+from app.schemas import (
+    CareerAnalysisResult,
+    CareerAnalysisState,
+    CareerAnswersInput,
+    CareerConfirmationInput,
+    ConfirmedCareerSummary,
+    JobPostingInput,
+)
 
 load_dotenv()
 
-client = OpenAI()
+client = OpenAI(timeout=30.0, max_retries=0)
 MODEL_NAME = os.getenv("OPENAI_MODEL")
-
 if not MODEL_NAME:
     raise RuntimeError("OPENAI_MODEL is missing from the environment.")
 
@@ -30,50 +35,79 @@ app = FastAPI(
     version="0.1.0",
 )
 
+MAX_JOB_POSTINGS = 5
+MAX_JOB_TEXT_CHARACTERS = 50_000
 sessions: dict[str, dict[str, Any]] = {}
 
-def get_current_session(x_session_id: str = Header(..., alias="X-Session-ID"),) -> str:
-    if x_session_id not in sessions:
+session_lock = RLock()
+
+
+def require_session(session_id: str) -> dict[str, Any]:
+    session = sessions.get(session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    return session
+
+
+def get_current_session(
+    x_session_id: str = Header(..., alias="X-Session-ID"),
+) -> str:
+    with session_lock:
+        require_session(x_session_id)
     return x_session_id
+
+
+def career_state(session: dict[str, Any]) -> CareerAnalysisState:
+    return CareerAnalysisState(
+        version=session["career_version"],
+        analysis=session.get("career_analysis"),
+        confirmed_summary=session.get("confirmed_career_summary"),
+        analysis_in_progress=session.get("career_request") is not None,
+    )
+
+
+def invalidate_career_analysis(session: dict[str, Any]) -> None:
+    session.pop("career_analysis", None)
+    session.pop("confirmed_career_summary", None)
+    session.pop("career_request", None)
+
 
 @app.get("/sessions/current")
 def read_current_session(
     session_id: str = Depends(get_current_session),
 ) -> dict[str, str]:
+    with session_lock:
+        require_session(session_id)
     return {"session_id": session_id, "status": "active"}
+
 
 @app.delete("/sessions/current")
 def reset_current_session(
     session_id: str = Depends(get_current_session),
 ) -> dict[str, str]:
-    del sessions[session_id]
+    with session_lock:
+        require_session(session_id)
+        del sessions[session_id]
     return {"status": "deleted"}
 
 
 @app.get("/health")
-def health_check() -> dict[str,str]:
-    """Health check endpoint."""
+def health_check() -> dict[str, str]:
     return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}
+
 
 @app.post("/sessions", status_code=201)
 def create_session() -> dict[str, str]:
     session_id = token_urlsafe(16)
-    sessions[session_id] = {"job_postings":[]}
+    with session_lock:
+        sessions[session_id] = {
+            "job_postings": [],
+            "career_version": 0,
+            "career_questions": {},
+            "career_answers": {},
+        }
     return {"session_id": session_id}
 
-
-
-class JobPostingInput(BaseModel):
-    text: str
-
-class CareerAnswer(BaseModel):
-    question_id: str
-    answer: str
-
-
-class CareerAnswersInput(BaseModel):
-    answers: list[CareerAnswer]
 
 @app.post("/sessions/current/job-postings")
 def add_job_posting(
@@ -82,74 +116,141 @@ def add_job_posting(
 ) -> dict[str, int]:
     document_id = str(uuid4())
     paragraphs = [
-    paragraph.strip()
-    for paragraph in posting.text.split("\n\n")
-    if paragraph.strip()
+        paragraph.strip()
+        for paragraph in posting.text.replace("\r\n", "\n").split("\n\n")
+        if paragraph.strip()
     ]
+    document = {
+        "document_id": document_id,
+        "excerpts": [
+            {"excerpt_id": f"{document_id}-p{index}", "excerpt": paragraph}
+            for index, paragraph in enumerate(paragraphs, start=1)
+        ],
+    }
+    with session_lock:
+        session = require_session(session_id)
+        postings = session["job_postings"]
+        if len(postings) >= MAX_JOB_POSTINGS:
+            raise HTTPException(status_code=400, detail="Use at most five job postings.")
+        text_size = sum(
+            len(excerpt["excerpt"])
+            for saved in [*postings, document]
+            for excerpt in saved["excerpts"]
+        )
+        if text_size > MAX_JOB_TEXT_CHARACTERS:
+            raise HTTPException(
+                status_code=413,
+                detail="Job postings exceed the total limit of 50,000 text characters.",
+            )
+        postings.append(document)
+        invalidate_career_analysis(session)
+        session["career_questions"].clear()
+        session["career_answers"].clear()
+        return {"saved_count": len(postings)}
 
-    sessions[session_id]["job_postings"].append({"document_id": document_id,"excerpts": [
-        {
-            "excerpt_id": f"{document_id}-p{index}",
-            "excerpt": paragraph,
-        }
-        for index, paragraph in enumerate(paragraphs, start=1)
-    ],
-    })
-    return {"saved_count": len(sessions[session_id]["job_postings"])}
 
-@app.post(
-    "/sessions/current/career-analysis",
-    response_model=CareerAnalysisResult,
-)
+@app.get("/sessions/current/career-analysis", response_model=CareerAnalysisState)
+def read_career_analysis(
+    session_id: str = Depends(get_current_session),
+) -> CareerAnalysisState:
+    with session_lock:
+        return career_state(require_session(session_id))
+
+
+@app.post("/sessions/current/career-analysis", response_model=CareerAnalysisState)
 def create_career_analysis(
     request: CareerAnswersInput,
     session_id: str = Depends(get_current_session),
-) -> CareerAnalysisResult:
-    session = sessions[session_id]
-    job_postings = sessions["job_postings"]
+) -> CareerAnalysisState:
+    with session_lock:
+        session = require_session(session_id)
+        if not session["job_postings"]:
+            raise HTTPException(status_code=400, detail="Add at least one job posting first.")
+        if request.version != session["career_version"]:
+            raise HTTPException(status_code=409, detail="Reload the current career analysis version.")
+        if session.get("career_request") is not None:
+            raise HTTPException(status_code=409, detail="Career analysis is already running.")
 
-    if not job_postings:
-        raise HTTPException(
-            status_code=400,
-            detail="Add at least one job posting before running the analysis.",
+        questions = session["career_questions"]
+        if request.answers and not questions:
+            raise HTTPException(status_code=409, detail="Run career analysis before submitting answers.")
+        if any(answer.question_id not in questions for answer in request.answers):
+            raise HTTPException(status_code=400, detail="An answer refers to a question that was not asked.")
+
+        for answer in request.answers:
+            session["career_answers"][answer.question_id] = {
+                "question_id": answer.question_id,
+                "question": questions[answer.question_id],
+                "answer": answer.answer,
+            }
+        invalidate_career_analysis(session)
+        request_id = str(uuid4())
+        session["career_request"] = request_id
+        job_postings = deepcopy(session["job_postings"])
+        user_answers = deepcopy(list(session["career_answers"].values()))
+
+    try:
+        result = analyze_career_interests(
+            client=client,
+            model=MODEL_NAME,
+            job_postings=job_postings,
+            user_answers=user_answers,
         )
-
-    previous_analysis = session.get("career_analysis")
-
-    if request.answers and previous_analysis is None:
+    except (OpenAIError, ValueError) as exc:
+        with session_lock:
+            if session.get("career_request") == request_id:
+                session.pop("career_request")
+        timed_out = isinstance(exc, APITimeoutError)
         raise HTTPException(
-            status_code=409,
-            detail="Run the Career Analysis first before submitting answers.",
-        )
+            status_code=504 if timed_out else 502,
+            detail=(
+                "Career analysis timed out. Your inputs are saved; please retry."
+                if timed_out else
+                "Career analysis failed to return a valid result. Your inputs are saved; please retry."
+            ),
+        ) from exc
 
-    if request.answers:
-        current_question_ids = {
-            question["id"] for question in previous_analysis["questions"]
-        }
-        submitted_ids = {answer.question_id for answer in request.answers}
-
-        if not submitted_ids.issubset(current_question_ids):
+    with session_lock:
+        if sessions.get(session_id) is not session or session.get("career_request") != request_id:
             raise HTTPException(
-                status_code=400,
-                detail="An answer refers to a question that was not asked.",
+                status_code=409,
+                detail="The session or job postings changed during analysis. Run it again.",
             )
+        version = session["career_version"] + 1
+        # Model question IDs can repeat in later turns; issue stable IDs here.
+        for index, question in enumerate(result.questions, start=1):
+            question.id = f"career-v{version}-q{index}"
+            session["career_questions"][question.id] = question.question
+        session["career_version"] = version
+        session["career_analysis"] = result.model_dump(mode="json")
+        session.pop("career_request")
+        return career_state(session)
 
-    saved_answers = session.setdefault("career_answers", {})
-    for answer in request.answers:
-        saved_answers[answer.question_id] = answer.answer
 
-    user_answers = [
-        f"{question_id}: {answer_text}"
-        for question_id, answer_text in saved_answers.items()
-    ]
-
-    result = analyze_career_interests(
-        client=client,
-        model=MODEL_NAME,
-        job_postings=job_postings,
-        user_answers=user_answers
-    )
-
-    sessions[session_id]["career_analysis"] = result.model_dump(mode="json")
-    return result
+@app.post(
+    "/sessions/current/career-analysis/confirm",
+    response_model=ConfirmedCareerSummary,
+)
+def confirm_career_analysis(
+    request: CareerConfirmationInput,
+    session_id: str = Depends(get_current_session),
+) -> ConfirmedCareerSummary:
+    with session_lock:
+        session = require_session(session_id)
+        if request.version != session["career_version"]:
+            raise HTTPException(status_code=409, detail="Only the current career version can be confirmed.")
+        analysis = session.get("career_analysis")
+        if analysis is None or analysis["status"] != "ready_to_confirm":
+            raise HTTPException(status_code=409, detail="A ready career summary is required before confirmation.")
+        existing = session.get("confirmed_career_summary")
+        if existing is not None:
+            return ConfirmedCareerSummary.model_validate(existing)
+        result = CareerAnalysisResult.model_validate(analysis)
+        confirmation = ConfirmedCareerSummary(
+            version=request.version,
+            summary=result.summary,
+            confirmed_at=datetime.now(timezone.utc),
+        )
+        session["confirmed_career_summary"] = confirmation.model_dump(mode="json")
+        return confirmation
 
