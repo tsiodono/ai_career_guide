@@ -539,3 +539,22 @@ def _validate_time_zone(value: str) -> ZoneInfo:
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"unknown IANA time zone: {value}") from exc
 
+
+class ResumeInput(SchemaModel):
+    text: str = Field(min_length=1, max_length=50000)
+
+
+class GapRunInput(SchemaModel):
+    career_version: int
+
+
+class GapCorrectionsInput(SchemaModel):
+    gap_version: int
+    corrections: list[SkillCorrection]
+
+
+class GapState(SchemaModel):
+    version: int
+    analysis: GapAnalysisResult | None
+    corrections: list[SkillCorrection]
+    analysis_in_progress: bool
