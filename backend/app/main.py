@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import logging
 import os
 from secrets import token_urlsafe
 from threading import RLock
@@ -12,7 +13,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from openai import APITimeoutError, OpenAI, OpenAIError
 
-from app.agents.career_analyst import analyze_career_interests
+from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
     CareerAnalysisResult,
     CareerAnalysisState,
@@ -23,6 +24,7 @@ from app.schemas import (
 )
 
 load_dotenv()
+logger = logging.getLogger(__name__)
 
 client = OpenAI(timeout=30.0, max_retries=0)
 MODEL_NAME = os.getenv("OPENAI_MODEL")
@@ -115,28 +117,16 @@ def add_job_posting(
     session_id: str = Depends(get_current_session),
 ) -> dict[str, int]:
     document_id = str(uuid4())
-    paragraphs = [
-        paragraph.strip()
-        for paragraph in posting.text.replace("\r\n", "\n").split("\n\n")
-        if paragraph.strip()
-    ]
     document = {
         "document_id": document_id,
-        "excerpts": [
-            {"excerpt_id": f"{document_id}-p{index}", "excerpt": paragraph}
-            for index, paragraph in enumerate(paragraphs, start=1)
-        ],
+        "text": posting.text.replace("\r\n", "\n").strip(),
     }
     with session_lock:
         session = require_session(session_id)
         postings = session["job_postings"]
         if len(postings) >= MAX_JOB_POSTINGS:
             raise HTTPException(status_code=400, detail="Use at most five job postings.")
-        text_size = sum(
-            len(excerpt["excerpt"])
-            for saved in [*postings, document]
-            for excerpt in saved["excerpts"]
-        )
+        text_size = sum(len(saved["text"]) for saved in [*postings, document])
         if text_size > MAX_JOB_TEXT_CHARACTERS:
             raise HTTPException(
                 status_code=413,
@@ -200,6 +190,13 @@ def create_career_analysis(
         with session_lock:
             if session.get("career_request") == request_id:
                 session.pop("career_request")
+        logger.error(
+            "Career analysis failed (error_type=%s, upstream_status=%s, request_id=%s, validation_detail=%s)",
+            type(exc).__name__,
+            getattr(exc, "status_code", None),
+            getattr(exc, "request_id", None),
+            str(exc) if isinstance(exc, CareerAnalysisValidationError) else None,
+        )
         timed_out = isinstance(exc, APITimeoutError)
         raise HTTPException(
             status_code=504 if timed_out else 502,
