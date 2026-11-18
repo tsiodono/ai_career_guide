@@ -18,7 +18,7 @@ def analyze_career_interests(
     client: OpenAI,
     model: str,
     job_postings: list[dict[str, object]],
-    user_answers: list[str] | None = None,
+    user_answers: list[dict[str,str]] | None = None,
 ) -> CareerAnalysisResult:
     input_data = {
         "job_postings": job_postings,
@@ -30,9 +30,40 @@ def analyze_career_interests(
         instructions=load_career_analyst_prompt(),
         input=json.dumps(input_data, ensure_ascii=False),
         text_format=CareerAnalysisResult,
+        store=False
     )
 
     if response.output_parsed is None:
         raise ValueError("The Career Analyst did not return structured output.")
 
-    return response.output_parsed
+    result = response.output_parsed
+    validate_posting_evidence(result, job_postings)
+
+    return result
+
+def validate_posting_evidence(
+    result: CareerAnalysisResult,
+    job_postings: list[dict[str, object]],
+) -> None:
+    """Reject invented evidence IDs or quotes before saving a model result."""
+    excerpts = {
+        (posting["document_id"], excerpt["excerpt_id"]): excerpt["excerpt"]
+        for posting in job_postings
+        for excerpt in posting["excerpts"]
+    }
+    references = list(result.source_evidence)
+    if result.summary is not None:
+        requirements = result.summary.recurring_job_requirements
+        ids = [item.requirement_id for item in requirements]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Career requirements must have unique IDs.")
+        for requirement in requirements:
+            if not requirement.source_evidence:
+                raise ValueError("Every career requirement needs posting evidence.")
+            references.extend(requirement.source_evidence)
+    for reference in references:
+        original = excerpts.get((reference.document_id, reference.excerpt_id))
+        if original is None:
+            raise ValueError("Career analysis cited unknown posting evidence.")
+        if reference.excerpt is not None and reference.excerpt not in original:
+            raise ValueError("Career analysis quoted text not present in its source.")
