@@ -13,7 +13,7 @@ from datetime import date, datetime, time
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class SchemaModel(BaseModel):
@@ -473,6 +473,41 @@ class ConfirmedCareerSummary(SchemaModel):
     version: int
     summary: CareerInterestsSummary
     confirmed_at: datetime
+
+class JobPostingInput(SchemaModel):
+    text: str = Field(min_length=1)
+
+
+class CareerAnswer(SchemaModel):
+    question_id: str = Field(min_length=1)
+    answer: str = Field(min_length=1)
+
+
+class CareerAnswersInput(SchemaModel):
+    """Use version 0 for the first analysis, then the version returned by the API."""
+
+    version: int = Field(default=0, ge=0)
+    answers: list[CareerAnswer] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unique_question_ids(self) -> CareerAnswersInput:
+        ids = [answer.question_id for answer in self.answers]
+        if len(ids) != len(set(ids)):
+            raise ValueError("submit only one answer per question")
+        return self
+
+
+class CareerConfirmationInput(SchemaModel):
+    version: int = Field(ge=1)
+
+
+class CareerAnalysisState(SchemaModel):
+    """API state surrounding model output; versions and confirmation are server-owned."""
+
+    version: int
+    analysis: CareerAnalysisResult | None
+    confirmed_summary: ConfirmedCareerSummary | None
+    analysis_in_progress: bool
 
 
 class ScheduleApprovalRequest(SchemaModel):
