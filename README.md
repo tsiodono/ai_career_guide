@@ -1,1 +1,81 @@
-# ai_career_guide
+# AI Career Guide
+
+Local course demo under development. The current backend supports pasted job
+postings, career clarification, and explicit confirmation of a career summary.
+Gap analysis, the frontend, roadmap generation, export, and Calendar integration
+are planned stages.
+
+## Run the backend
+
+Run these PowerShell commands from the repository root:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\app\requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Set `OPENAI_API_KEY` and `OPENAI_MODEL` in `.env`. Use a model that supports
+structured outputs. Keep an existing `.env`; credentials remain on the backend.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload
+```
+
+Open <http://127.0.0.1:8000/docs> for the interactive API. Use one server worker:
+sessions live only in memory and disappear on reset or server restart. Automatic
+session expiry is a later step. Model requests have a 30-second timeout with no
+automatic retries and use `store=False`.
+
+## Try career discovery
+
+1. Call `POST /sessions` and copy the returned `session_id`.
+2. Pass it as `X-Session-ID` on subsequent session requests. In the API docs,
+   each operation has a field for this header.
+3. Call `POST /sessions/current/job-postings` with
+   `{"text": "Build Python APIs.\n\nDesign and test backend services."}`.
+   Add up to five postings, with at most 50,000 total normalized text characters.
+4. Call `POST /sessions/current/career-analysis` with
+   `{"version": 0, "answers": []}`. This makes a real model call.
+5. Read `analysis.status` in the response. For `needs_clarification`, submit
+   answers using the returned version and question IDs:
+
+   ```json
+   {
+     "version": 1,
+     "answers": [
+       {"question_id": "career-v1-q1", "answer": "I prefer building APIs."}
+     ]
+   }
+   ```
+
+6. Repeat until `analysis.status` is `ready_to_confirm`. Check the summary, then
+   call `POST /sessions/current/career-analysis/confirm` with
+   `{"version": 2}`, replacing `2` with the latest returned version.
+7. `GET /sessions/current/career-analysis` returns the draft and confirmation.
+   You can correct an earlier answer by sending its original question ID and
+   new answer with the **current** version to the analysis endpoint.
+
+Analysis responses contain `version`, `analysis`, `confirmed_summary`, and
+`analysis_in_progress`; model output is nested under `analysis`. A model response
+never grants confirmation. Adding a posting clears prior answers, analysis,
+and confirmation. Re-running analysis or correcting an answer also clears the
+previous confirmation. Versions increase after each successful analysis.
+
+Stale requests return 409. Model failures return 502, and timeouts return 504;
+saved answers remain available for a retry with the same version. Fetch the
+current state after a conflict. An old result cannot be saved if inputs changed
+or the session was reset while the model was running. Citation IDs and any
+quoted text are checked against the submitted postings; this check does not
+guarantee that the model's interpretation is correct.
+
+## Run offline regression tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
+.\.venv\Scripts\python.exe -m unittest discover -s backend\tests -v
+```
+
+Tests use synthetic postings, dummy configuration, and fake model responses.
+They make no OpenAI or Calendar requests. Real model behavior still needs a
+manual smoke test through the API before the course demonstration.
