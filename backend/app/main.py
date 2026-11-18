@@ -10,9 +10,11 @@ from typing import Any
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from openai import APITimeoutError, OpenAI, OpenAIError
 
+from app.agents.gap_analyst import analyze_gap
+from app.resume_pdf import MAX_PDF_BYTES, ResumePDFError, extract_resume_text
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
     CareerAnalysisResult,
@@ -21,6 +23,10 @@ from app.schemas import (
     CareerConfirmationInput,
     ConfirmedCareerSummary,
     JobPostingInput,
+    ResumeInput,
+    GapState,
+    GapRunInput,
+    GapCorrectionsInput
 )
 
 load_dotenv()
@@ -73,6 +79,16 @@ def invalidate_career_analysis(session: dict[str, Any]) -> None:
     session.pop("confirmed_career_summary", None)
     session.pop("career_request", None)
 
+def invalidate_gap(session: dict[str, Any]) -> None:
+    session.pop("gap_analysis", None)
+    session.pop("gap_request", None)
+    session["gap_corrections"] = {}
+
+
+def gap_state(session: dict[str, Any]) -> GapState:
+    return GapState(version=session.get("gap_version", 0), analysis=session.get("gap_analysis"),
+                    corrections=list(session.get("gap_corrections", {}).values()),
+                    analysis_in_progress=session.get("gap_request") is not None)
 
 @app.get("/sessions/current")
 def read_current_session(
@@ -251,3 +267,81 @@ def confirm_career_analysis(
         session["confirmed_career_summary"] = confirmation.model_dump(mode="json")
         return confirmation
 
+@app.put("/sessions/current/resume", response_model=GapState)
+def put_resume(request: ResumeInput, session_id: str = Depends(get_current_session)) -> GapState:
+    with session_lock:
+        session = require_session(session_id)
+        session["resume"] = {"document_id": str(uuid4()), "excerpt_id": "resume-text", "text": request.text.replace("\r\n", "\n").strip()}
+        invalidate_gap(session)
+        return gap_state(session)
+
+@app.put("/sessions/current/resume/pdf", response_model=GapState)
+async def upload_resume_pdf(
+    file: UploadFile = File(...),
+    session_id: str = Depends(get_current_session),
+) -> GapState:
+    try:
+        data = await file.read(MAX_PDF_BYTES + 1)
+    finally:
+        await file.close()
+    if len(data) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=413, detail="PDF exceeds the 5 MB limit.")
+    try:
+        text = extract_resume_text(data)
+    except ResumePDFError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return put_resume(ResumeInput(text=text), session_id)
+
+
+@app.get("/sessions/current/gap-analysis", response_model=GapState)
+def read_gap(session_id: str = Depends(get_current_session)) -> GapState:
+    with session_lock:
+        return gap_state(require_session(session_id))
+
+
+@app.post("/sessions/current/gap-analysis", response_model=GapState)
+def run_gap(request: GapRunInput, session_id: str = Depends(get_current_session)) -> GapState:
+    with session_lock:
+        session = require_session(session_id)
+        career = session.get("confirmed_career_summary")
+        if career is None or career["version"] != request.career_version:
+            raise HTTPException(status_code=409, detail="Confirm the current career summary first.")
+        if not session.get("resume"):
+            raise HTTPException(status_code=400, detail="Add a resume first.")
+        if session.get("gap_request"):
+            raise HTTPException(status_code=409, detail="Gap analysis is already running.")
+        invalidate_gap(session)
+        request_id = str(uuid4())
+        session["gap_request"] = request_id
+        resume = deepcopy(session["resume"])
+        career = deepcopy(career)
+    try:
+        result = analyze_gap(client, MODEL_NAME, career, resume)
+    except (OpenAIError, ValueError) as exc:
+        with session_lock:
+            if session.get("gap_request") == request_id:
+                session.pop("gap_request")
+        raise HTTPException(status_code=504 if isinstance(exc, APITimeoutError) else 502, detail="Gap analysis failed; please retry.") from exc
+    with session_lock:
+        if sessions.get(session_id) is not session or session.get("gap_request") != request_id:
+            raise HTTPException(status_code=409, detail="Inputs changed during gap analysis.")
+        session["gap_version"] = session.get("gap_version", 0) + 1
+        session["gap_analysis"] = result.model_dump(mode="json")
+        session.pop("gap_request")
+        return gap_state(session)
+
+
+@app.put("/sessions/current/gap-analysis/corrections", response_model=GapState)
+def correct_gap(request: GapCorrectionsInput, session_id: str = Depends(get_current_session)) -> GapState:
+    with session_lock:
+        session = require_session(session_id)
+        analysis = session.get("gap_analysis")
+        if analysis is None or request.gap_version != session.get("gap_version"):
+            raise HTTPException(status_code=409, detail="Reload the current gap analysis.")
+        allowed = {x["requirement_id"] for x in analysis["user_confirmations_required"]}
+        ids = [x.requirement_id for x in request.corrections]
+        if len(ids) != len(set(ids)) or not set(ids).issubset(allowed):
+            raise HTTPException(status_code=400, detail="Corrections must refer to requested confirmations without duplicates.")
+        for correction in request.corrections:
+            session.setdefault("gap_corrections", {})[correction.requirement_id] = correction.model_dump(mode="json")
+        return gap_state(session)
