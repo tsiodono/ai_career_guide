@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from openai import APITimeoutError, OpenAI, OpenAIError
 
 from app.agents.gap_analyst import analyze_gap
-from app.agents.planner import create_roadmap
+from app.agents.planner import create_roadmap, RoadmapValidationError
 from app.resume_pdf import MAX_PDF_BYTES, ResumePDFError, extract_resume_text
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
