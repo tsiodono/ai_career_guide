@@ -558,3 +558,13 @@ class GapState(SchemaModel):
     analysis: GapAnalysisResult | None
     corrections: list[SkillCorrection]
     analysis_in_progress: bool
+
+class RoadmapRunInput(SchemaModel):
+    gap_version: int
+
+
+class RoadmapState(SchemaModel):
+    version: int
+    constraints: PlanningConstraints | None
+    roadmap: RoadmapDraft | None
+    analysis_in_progress: bool
