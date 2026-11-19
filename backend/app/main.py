@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
 from openai import APITimeoutError, OpenAI, OpenAIError
 
 from app.agents.gap_analyst import analyze_gap
+from app.agents.planner import create_roadmap
 from app.resume_pdf import MAX_PDF_BYTES, ResumePDFError, extract_resume_text
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
@@ -26,7 +27,10 @@ from app.schemas import (
     ResumeInput,
     GapState,
     GapRunInput,
-    GapCorrectionsInput
+    GapCorrectionsInput,
+    RoadmapRunInput, 
+    RoadmapState,
+    PlanningConstraints,
 )
 
 load_dotenv()
@@ -83,6 +87,10 @@ def invalidate_gap(session: dict[str, Any]) -> None:
     session.pop("gap_analysis", None)
     session.pop("gap_request", None)
     session["gap_corrections"] = {}
+
+def invalidate_roadmap(session: dict[str, Any]) -> None:
+    session.pop("roadmap", None)
+    session.pop("roadmap_request", None)
 
 
 def gap_state(session: dict[str, Any]) -> GapState:
@@ -345,3 +353,61 @@ def correct_gap(request: GapCorrectionsInput, session_id: str = Depends(get_curr
         for correction in request.corrections:
             session.setdefault("gap_corrections", {})[correction.requirement_id] = correction.model_dump(mode="json")
         return gap_state(session)
+
+def roadmap_state(session: dict[str, Any]) -> RoadmapState:
+    return RoadmapState(version=session.get("roadmap_version", 0), constraints=session.get("planning_constraints"), roadmap=session.get("roadmap"), analysis_in_progress=session.get("roadmap_request") is not None)
+
+
+@app.put("/sessions/current/planning-constraints", response_model=RoadmapState)
+def save_planning_constraints(request: PlanningConstraints, session_id: str = Depends(get_current_session)) -> RoadmapState:
+    with session_lock:
+        session = require_session(session_id)
+        session["planning_constraints"] = request.model_dump(mode="json")
+        invalidate_roadmap(session)
+        return roadmap_state(session)
+
+
+@app.get("/sessions/current/roadmap", response_model=RoadmapState)
+def read_roadmap(session_id: str = Depends(get_current_session)) -> RoadmapState:
+    with session_lock:
+        return roadmap_state(require_session(session_id))
+
+
+@app.post("/sessions/current/roadmap", response_model=RoadmapState)
+def run_roadmap(request: RoadmapRunInput, session_id: str = Depends(get_current_session)) -> RoadmapState:
+    with session_lock:
+        session = require_session(session_id)
+        gap = session.get("gap_analysis")
+        career = session.get("confirmed_career_summary")
+        if gap is None or career is None or request.gap_version != session.get("gap_version") or gap["career_summary_version"] != career["version"]:
+            raise HTTPException(status_code=409, detail="A current gap analysis and confirmed career summary are required.")
+        if session.get("roadmap_request"):
+            raise HTTPException(status_code=409, detail="Roadmap generation is already running.")
+        if not session.get("planning_constraints"):
+            raise HTTPException(status_code=400, detail="Save planning constraints first.")
+        corrections = list(session.get("gap_corrections", {}).values())
+        required = {item["requirement_id"] for item in gap["user_confirmations_required"]}
+        if required != {item["requirement_id"] for item in corrections}:
+            raise HTTPException(status_code=409, detail="Answer all requested skill confirmations first.")
+        if not any(item["answer"] in ("partial", "learning_needed") for item in corrections):
+            raise HTTPException(status_code=409, detail="No learning needs have been confirmed for a roadmap.")
+        invalidate_roadmap(session)
+        request_id = str(uuid4())
+        session["roadmap_request"] = request_id
+        career, gap, corrections = deepcopy(career), deepcopy(gap), deepcopy(corrections)
+        constraints = PlanningConstraints.model_validate(session["planning_constraints"])
+    try:
+        result = create_roadmap(client, MODEL_NAME, career, gap, request.gap_version, corrections, constraints)
+    except (OpenAIError, ValueError) as exc:
+        with session_lock:
+            if session.get("roadmap_request") == request_id:
+                session.pop("roadmap_request")
+        logger.error("Roadmap generation failed (error_type=%s, upstream_status=%s, request_id=%s, validation_detail=%s)", type(exc).__name__, getattr(exc, "status_code", None), getattr(exc, "request_id", None), str(exc) if isinstance(exc, RoadmapValidationError) else None)
+        raise HTTPException(status_code=504 if isinstance(exc, APITimeoutError) else 502, detail="Roadmap generation failed; please retry.") from exc
+    with session_lock:
+        if sessions.get(session_id) is not session or session.get("roadmap_request") != request_id:
+            raise HTTPException(status_code=409, detail="Inputs changed during roadmap generation.")
+        session["roadmap_version"] = session.get("roadmap_version", 0) + 1
+        session["roadmap"] = result.model_dump(mode="json")
+        session.pop("roadmap_request")
+        return roadmap_state(session)
