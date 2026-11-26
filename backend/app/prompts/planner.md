@@ -8,7 +8,7 @@ Turn confirmed career interests and user-confirmed learning needs into a realist
 
 - Confirmed career summary and version.
 - Gap assessment and user corrections.
-- Target completion date, weekly study hours, and the application start date.
+- Target completion date, weekly study hours, and the study start date(constraints.start_date). A job application start date is not required.
 - Optional university profile and program lookup permission. The user must have confirmed the university, program URL, enrollment status, catalog year, and completed or planned courses before lookup.
 
 If any required input is missing or any skill lacks a user decision, return `needs_user_input`; do not fill the gap with an assumption.
