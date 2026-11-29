@@ -79,3 +79,19 @@ guarantee that the model's interpretation is correct.
 Tests use synthetic postings, dummy configuration, and fake model responses.
 They make no OpenAI or Calendar requests. Real model behavior still needs a
 manual smoke test through the API before the course demonstration.
+## Frontend workspace
+
+The React/TypeScript notebook UI is in `frontend/`. Start the backend using the command above, then run these commands in another terminal from the repository root:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Open http://127.0.0.1:5173. The development server proxies API requests to the backend on port 8000. See `frontend/README.md` for checks, development previews, session behavior, deployment wiring and API limitations. The frontend uses the implemented routes; older feature descriptions in this README may not reflect the latest backend stage.
+
+
+## Roadmap PDF template
+
+Completed roadmap drafts can be downloaded from the Plan screen as PDFs. Install the updated backend requirements before starting Uvicorn. The fixed template is implemented in `backend/app/roadmap_pdf.py`; export uses saved session data and makes no model request. PDFs are labeled drafts. The export route requires the session header and current roadmap version.
