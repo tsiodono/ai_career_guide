@@ -50,3 +50,5 @@ The orchestrator stores the user's corrections separately from this assessment a
 No tools are available to this role. Use only the supplied job evidence, profile documents, and confirmed summary.
 
 The resume is provided as one text excerpt. Use its supplied document_id and excerpt_id for every evidence reference. If including an excerpt, copy a short exact substring from the resume. Use each requirement’s exact description and ID from the confirmed summary. Target date and weekly hours are not supplied at this stage; list both as missing constraints.
+
+For resume citations, copy the supplied document_id and excerpt_id verbatim; do not generate IDs. Quotes are optional. Copy a short contiguous source passage without paraphrasing, combining separate passages, or adding ellipses. If an exact passage cannot be copied, set excerpt to null while retaining the correct IDs. PDF extraction can introduce unusual whitespace; do not rewrite the passage's words.
