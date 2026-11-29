@@ -10,14 +10,16 @@ from typing import Any
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File
+from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, Query, Response
 from openai import APITimeoutError, OpenAI, OpenAIError
 
-from app.agents.gap_analyst import analyze_gap
+from app.agents.gap_analyst import GapAnalysisValidationError, analyze_gap
 from app.agents.planner import create_roadmap, RoadmapValidationError
 from app.resume_pdf import MAX_PDF_BYTES, ResumePDFError, extract_resume_text
+from app.roadmap_pdf import render_roadmap_pdf
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
+    GapAnalysisResult, RoadmapDraft, SkillCorrection,
     CareerAnalysisResult,
     CareerAnalysisState,
     CareerAnswersInput,
@@ -79,11 +81,13 @@ def career_state(session: dict[str, Any]) -> CareerAnalysisState:
 
 
 def invalidate_career_analysis(session: dict[str, Any]) -> None:
+    invalidate_gap(session)
     session.pop("career_analysis", None)
     session.pop("confirmed_career_summary", None)
     session.pop("career_request", None)
 
 def invalidate_gap(session: dict[str, Any]) -> None:
+    invalidate_roadmap(session)
     session.pop("gap_analysis", None)
     session.pop("gap_request", None)
     session["gap_corrections"] = {}
@@ -329,7 +333,26 @@ def run_gap(request: GapRunInput, session_id: str = Depends(get_current_session)
         with session_lock:
             if session.get("gap_request") == request_id:
                 session.pop("gap_request")
-        raise HTTPException(status_code=504 if isinstance(exc, APITimeoutError) else 502, detail="Gap analysis failed; please retry.") from exc
+        # Log diagnostic categories without model output or resume contents.
+        validation_detail = str(exc) if isinstance(exc, GapAnalysisValidationError) else None
+        schema_errors = None
+        if hasattr(exc, "errors"):
+            schema_errors = [
+                {"type": error["type"], "loc": error["loc"]}
+                for error in exc.errors(include_input=False, include_context=False)
+            ]
+        logger.error(
+            "Gap analysis failed (error_type=%s, upstream_status=%s, request_id=%s, validation_detail=%s, schema_errors=%s)",
+            type(exc).__name__, getattr(exc, "status_code", None),
+            getattr(exc, "request_id", None), validation_detail, schema_errors,
+        )
+        if isinstance(exc, APITimeoutError):
+            detail = "Gap analysis timed out. Your resume is saved; retry when ready."
+        elif validation_detail:
+            detail = f"Gap analysis returned an invalid result: {validation_detail}. Your resume is saved; retry when ready."
+        else:
+            detail = "Gap analysis failed. Your resume is saved. Check the backend terminal for diagnostic details."
+        raise HTTPException(status_code=504 if isinstance(exc, APITimeoutError) else 502, detail=detail) from exc
     with session_lock:
         if sessions.get(session_id) is not session or session.get("gap_request") != request_id:
             raise HTTPException(status_code=409, detail="Inputs changed during gap analysis.")
@@ -350,6 +373,8 @@ def correct_gap(request: GapCorrectionsInput, session_id: str = Depends(get_curr
         ids = [x.requirement_id for x in request.corrections]
         if len(ids) != len(set(ids)) or not set(ids).issubset(allowed):
             raise HTTPException(status_code=400, detail="Corrections must refer to requested confirmations without duplicates.")
+        if request.corrections:
+            invalidate_roadmap(session)
         for correction in request.corrections:
             session.setdefault("gap_corrections", {})[correction.requirement_id] = correction.model_dump(mode="json")
         return gap_state(session)
@@ -411,3 +436,38 @@ def run_roadmap(request: RoadmapRunInput, session_id: str = Depends(get_current_
         session["roadmap"] = result.model_dump(mode="json")
         session.pop("roadmap_request")
         return roadmap_state(session)
+
+@app.get("/sessions/current/roadmap/export/pdf", response_class=Response)
+def export_roadmap_pdf(
+    roadmap_version: int = Query(..., ge=1),
+    session_id: str = Depends(get_current_session),
+) -> Response:
+    with session_lock:
+        session = require_session(session_id)
+        saved = session.get("roadmap")
+        career = session.get("confirmed_career_summary")
+        gap = session.get("gap_analysis")
+        if (saved is None or career is None or gap is None
+                or roadmap_version != session.get("roadmap_version")
+                or saved["status"] != "ready_for_review"
+                or saved["career_summary_version"] != career["version"]
+                or saved["gap_analysis_version"] != session.get("gap_version")
+                or gap["career_summary_version"] != career["version"]):
+            raise HTTPException(status_code=409, detail="Generate a current, complete roadmap before downloading its PDF.")
+        snapshot = deepcopy({"career": career, "gap": gap, "roadmap": saved,
+                             "corrections": list(session.get("gap_corrections", {}).values()),
+                             "constraints": session["planning_constraints"]})
+    content = render_roadmap_pdf(
+        ConfirmedCareerSummary.model_validate(snapshot["career"]),
+        GapAnalysisResult.model_validate(snapshot["gap"]),
+        [SkillCorrection.model_validate(c) for c in snapshot["corrections"]],
+        PlanningConstraints.model_validate(snapshot["constraints"]),
+        RoadmapDraft.model_validate(snapshot["roadmap"]), roadmap_version,
+    )
+    with session_lock:
+        if sessions.get(session_id) is not session or session.get("roadmap") is not saved:
+            raise HTTPException(status_code=409, detail="Inputs changed while creating the PDF. Generate the current roadmap again.")
+    return Response(content=content, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="ai-career-guide-roadmap-v{roadmap_version}.pdf"',
+        "Cache-Control": "no-store",
+    })
