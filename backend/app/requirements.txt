@@ -6,3 +6,4 @@ python-dotenv
 pypdf
 python-multipart
 httpx
+reportlab>=4.4,<6
