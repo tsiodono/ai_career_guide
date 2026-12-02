@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, exportRoadmapPdf } from "./api";
+import { emptyUsage } from "./types";
 import type {
   Career,
   Gap,
@@ -8,6 +9,7 @@ import type {
   Constraints,
   Correction,
   Choice,
+  UsageSummary,
 } from "./types";
 import {
   normalize,
@@ -23,6 +25,7 @@ const emptyCareer: Career = {
   analysis: null,
   confirmed_summary: null,
   analysis_in_progress: false,
+  usage: emptyUsage,
 };
 export default function App() {
   const [stage, setStage] = useState(0),
@@ -37,6 +40,7 @@ export default function App() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [lost, setLost] = useState(false);
+  const [usage, setUsage] = useState<UsageSummary>(emptyUsage);
   const clearDownstream = () => {
     setGap(null);
     setRoadmap(null);
@@ -56,6 +60,7 @@ export default function App() {
         if (active) {
           setSession(saved);
           setCareer(c);
+          setUsage(c.usage ?? emptyUsage);
           setCount(null);
           setNotice(
             "Notebook reconnected. Saved posting and résumé text cannot be retrieved. Upload your résumé again before comparing skills; dependent results will be regenerated.",
@@ -66,6 +71,7 @@ export default function App() {
           if (e instanceof ApiError && e.status === 404) {
             sessionStorage.removeItem("career-session");
             setLost(true);
+            setUsage(emptyUsage);
             setNotice(
               "Your previous session has ended. Start again with job postings.",
             );
@@ -84,6 +90,7 @@ export default function App() {
     if (session) return session;
     const s = await api.create();
     setSession(s.session_id);
+    setUsage(emptyUsage);
     sessionStorage.setItem("career-session", s.session_id);
     setLost(false);
     return s.session_id;
@@ -92,6 +99,7 @@ export default function App() {
     if (!session) return;
     const c = await api.career(session);
     setCareer(c);
+    setUsage(c.usage ?? emptyUsage);
     clearDownstream();
     setStage(0);
     setNotice(
@@ -111,6 +119,7 @@ export default function App() {
         clearDownstream();
         setCount(0);
         setPostings([]);
+        setUsage(emptyUsage);
         setStage(0);
         setLost(true);
         setError(
@@ -264,7 +273,9 @@ export default function App() {
                   const result = await api.posting(s, normalize(text));
                   setPostings((p) => [...p, normalize(text)]);
                   setCount(result.saved_count);
-                  setCareer(await api.career(s));
+                  const c = await api.career(s);
+                  setCareer(c);
+                  setUsage(c.usage ?? emptyUsage);
                   clearDownstream();
                 }}
                 onAnalyze={async (answers) => {
@@ -277,6 +288,7 @@ export default function App() {
                   }));
                   const c = await api.analyze(s, career.version, answers);
                   setCareer(c);
+                  setUsage(c.usage ?? emptyUsage);
                 }}
                 onConfirm={async () => {
                   const s = await ensureSession();
@@ -298,7 +310,8 @@ export default function App() {
                   setGap(null);
                   setRoadmap(null);
                   setResumeReady(false);
-                  await api.resume(session, body);
+                  const g = await api.resume(session, body);
+                  setUsage(g.usage ?? emptyUsage);
                   setResumeReady(true);
                 }}
                 onAnalyze={async () => {
@@ -310,11 +323,14 @@ export default function App() {
                     career.confirmed_summary!.version,
                   );
                   setGap(currentGap(g, career.confirmed_summary!.version));
+                  setUsage(g.usage ?? emptyUsage);
                 }}
                 onSave={async (corrections) => {
                   if (!session || !gap) return;
                   setRoadmap(null);
-                  setGap(await api.correct(session, gap.version, corrections));
+                  const g = await api.correct(session, gap.version, corrections);
+                  setGap(g);
+                  setUsage(g.usage ?? emptyUsage);
                 }}
                 onContinue={() => setStage(2)}
               />
@@ -327,8 +343,11 @@ export default function App() {
                 onGenerate={async (constraints) => {
                   if (!session || !gap) return;
                   setRoadmap(null);
-                  await api.constraints(session, constraints);
-                  setRoadmap(await api.plan(session, gap.version));
+                  const saved = await api.constraints(session, constraints);
+                  setUsage(saved.usage ?? emptyUsage);
+                  const result = await api.plan(session, gap.version);
+                  setRoadmap(result);
+                  setUsage(result.usage ?? emptyUsage);
                 }}
                 onDownload={async () => {
                   if (!session || !roadmap)
@@ -349,6 +368,33 @@ export default function App() {
           </fieldset>
           <footer className="workspace-footer">
             A plan shaped by your interests, evidence, and available time.
+            {usage.calls > 0 && (
+              <details className="usage-summary">
+                <summary>
+                  Model usage · {usage.calls} calls ·{" "}
+                  {usage.cost_usd === null
+                    ? "pricing unavailable"
+                    : `$${usage.cost_usd.toFixed(6)}`}
+                </summary>
+                <p>
+                  {usage.input_tokens.toLocaleString()} input tokens ·{" "}
+                  {usage.output_tokens.toLocaleString()} output tokens
+                </p>
+                <ul>
+                  {usage.by_stage.map((item) => (
+                    <li key={`${item.stage}-${item.model}`}>
+                      {item.stage.replaceAll("_", " ")} ({item.model}):{" "}
+                      {item.calls} calls, {item.input_tokens.toLocaleString()} in /{" "}
+                      {item.output_tokens.toLocaleString()} out, {" "}
+                      {item.cost_usd === null
+                        ? "pricing unavailable"
+                        : `$${item.cost_usd.toFixed(6)}`}
+                    </li>
+                  ))}
+                </ul>
+                <small>Cost uses model-reported token usage and the bundled rate table.</small>
+              </details>
+            )}
           </footer>
         </main>
       </div>

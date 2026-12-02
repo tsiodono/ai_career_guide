@@ -1,4 +1,4 @@
-import type { Career, Gap, Roadmap } from "./types";
+import { emptyUsage, type Career, type Gap, type Roadmap } from "./types";
 export const careerFixture: Career = {
   version: 1,
   analysis: {
@@ -21,6 +21,7 @@ export const careerFixture: Career = {
   },
   confirmed_summary: null,
   analysis_in_progress: false,
+  usage: emptyUsage,
 };
 export const gapFixture: Gap = {
   version: 1,
@@ -81,6 +82,7 @@ export const gapFixture: Gap = {
     },
   ],
   analysis_in_progress: false,
+  usage: emptyUsage,
 };
 export const roadmapFixture: Roadmap = {
   version: 1,
@@ -149,6 +151,7 @@ export const roadmapFixture: Roadmap = {
     ],
   },
   analysis_in_progress: false,
+  usage: emptyUsage,
 };
 export const infeasibleFixture: Roadmap = {
   ...roadmapFixture,

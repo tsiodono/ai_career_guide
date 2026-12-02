@@ -33,6 +33,7 @@ npm test
 - Skills: upload a text-based PDF or paste résumé text, inspect supplied evidence, and save self-assessments separately. Partial skills require a remaining learning need.
 - Plan: save study dates, weekly hours and time zone, generate a draft, and inspect its weekly tasks, hours and deliverables. Infeasible drafts show the actual reasons and questions returned by the API.
 - Buttons disable during requests. Costly model calls are never retried automatically. API validation, lost sessions, conflicts, model failures and network errors have recovery messages.
+- The workspace footer shows model-reported token usage and estimated cost for successful career, résumé, and roadmap calls in the current session.
 
 Only the session identifier is stored in `sessionStorage`. Posting drafts, answers, files and résumé text are held in React memory, not persistent browser storage. Recoverable request errors preserve unsent inputs. Refreshing the page loses those inputs.
 

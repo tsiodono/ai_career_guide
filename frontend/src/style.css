@@ -740,6 +740,28 @@ meter::-webkit-meter-optimum-value {
   font-size: 0.8rem;
   color: var(--muted);
 }
+.usage-summary {
+  margin-top: 0.65rem;
+  text-align: left;
+}
+.usage-summary summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 600;
+}
+.usage-summary p,
+.usage-summary ul {
+  margin: 0.4rem 0;
+}
+.usage-summary ul {
+  padding-left: 1.2rem;
+}
+.usage-summary li {
+  margin: 0.25rem 0;
+}
+.usage-summary small {
+  color: var(--muted);
+}
 .skip {
   position: absolute;
   left: 10px;

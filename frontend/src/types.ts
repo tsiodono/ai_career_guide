@@ -17,6 +17,34 @@ export interface Summary {
   uncertain_or_excluded_directions: string[];
   recurring_job_requirements: Requirement[];
 }
+export interface UsageStage {
+  stage: "career_analysis" | "gap_analysis" | "roadmap";
+  model: string;
+  calls: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+}
+export interface UsageSummary {
+  calls: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+  by_stage: UsageStage[];
+}
+export const emptyUsage: UsageSummary = {
+  calls: 0,
+  input_tokens: 0,
+  cached_input_tokens: 0,
+  output_tokens: 0,
+  reasoning_tokens: 0,
+  cost_usd: 0,
+  by_stage: [],
+};
 export interface Question {
   id: string;
   question: string;
@@ -38,6 +66,7 @@ export interface Career {
     confirmed_at: string;
   } | null;
   analysis_in_progress: boolean;
+  usage?: UsageSummary;
 }
 export type Choice = "already_has" | "partial" | "learning_needed";
 export interface Correction {
@@ -69,6 +98,7 @@ export interface Gap {
   } | null;
   corrections: Correction[];
   analysis_in_progress: boolean;
+  usage?: UsageSummary;
 }
 export interface Constraints {
   start_date: string;
@@ -108,4 +138,5 @@ export interface Roadmap {
     assumptions: string[];
   } | null;
   analysis_in_progress: boolean;
+  usage?: UsageSummary;
 }
