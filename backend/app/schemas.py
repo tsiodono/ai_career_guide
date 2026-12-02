@@ -373,7 +373,6 @@ class SchedulerInput(SchemaModel):
     """Availability entered by the user; this demo does not read Calendar availability."""
 
     roadmap_version: int
-    proposal_version: int
     schedule_start_date: date
     selected_roadmap_weeks: int
     time_zone: str
@@ -384,8 +383,6 @@ class SchedulerInput(SchemaModel):
     def validate_scheduler_input(self) -> SchedulerInput:
         if self.selected_roadmap_weeks < 1:
             raise ValueError("selected_roadmap_weeks must be at least one")
-        if self.proposal_version < 1:
-            raise ValueError("proposal_version must be issued by the backend and be positive")
         if not 15 <= self.preferred_session_minutes <= 480:
             raise ValueError("preferred_session_minutes must be between 15 and 480")
         if not self.availability:
@@ -395,9 +392,9 @@ class SchedulerInput(SchemaModel):
 
 
 class ProposedCalendarEvent(SchemaModel):
-    task_ids: list[str]
-    title: str
-    details: str
+    task_ids: list[str] = Field(min_length=1, max_length=1)
+    title: str = Field(min_length=1, max_length=120)
+    details: str = Field(max_length=1000)
     start_at: datetime
     end_at: datetime
     time_zone: str
@@ -441,6 +438,7 @@ class ScheduleProposal(SchemaModel):
     total_hours: float
     uncovered_work: list[UncoveredWork]
     calendar_conflicts_checked: bool
+    missing_information: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_proposal(self) -> ScheduleProposal:
@@ -459,6 +457,8 @@ class ScheduleProposal(SchemaModel):
             raise ValueError("total_hours cannot be negative")
         if self.status == "ready_for_confirmation" and not self.events:
             raise ValueError("ready_for_confirmation requires at least one event")
+        if self.status == "needs_user_input" and (self.events or not self.missing_information):
+            raise ValueError("needs_user_input requires missing information and no events")
         return self
 
 
@@ -502,7 +502,7 @@ class CareerConfirmationInput(SchemaModel):
 
 
 class UsageStage(SchemaModel):
-    stage: Literal["career_analysis", "gap_analysis", "roadmap"]
+    stage: Literal["career_analysis", "gap_analysis", "roadmap", "scheduler"]
     model: str
     calls: int
     input_tokens: int
@@ -540,6 +540,15 @@ class ScheduleApprovalRequest(SchemaModel):
     decision: Literal["approve", "reject"]
 
 
+class ScheduleExecutionResult(SchemaModel):
+    event_index: int
+    task_ids: list[str]
+    status: Literal["created", "failed", "unknown"]
+    event_id: str | None = None
+    event_url: str | None = None
+    message: str | None = None
+
+
 class ScheduleProposalRecord(SchemaModel):
     """Session-owned wrapper; never ask the model to set approval_status."""
 
@@ -547,6 +556,14 @@ class ScheduleProposalRecord(SchemaModel):
     proposal: ScheduleProposal
     approval_status: Literal["pending", "approved", "rejected"]
     approved_at: datetime | None
+    execution_status: Literal["not_started", "running", "complete", "partial", "unknown"]
+    execution_results: list[ScheduleExecutionResult]
+
+
+class ScheduleState(SchemaModel):
+    proposal: ScheduleProposalRecord | None
+    proposal_in_progress: bool
+    usage: UsageSummary
 
 
 class CommitApprovedScheduleArgs(SchemaModel):
