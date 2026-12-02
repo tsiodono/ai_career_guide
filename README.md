@@ -27,6 +27,8 @@ OPENAI_API_KEY=your-openai-api-key
 OPENAI_MODEL=your-structured-output-model
 GOOGLE_CALENDAR_MCP_CLIENT_ID=your-google-oauth-client-id
 GOOGLE_CALENDAR_MCP_CLIENT_SECRET=your-google-oauth-client-secret
+# Optional; defaults to the primary calendar. Use a Google Calendar ID.
+GOOGLE_CALENDAR_ID=your-calendar-id
 # Optional; this is the default callback URL:
 GOOGLE_CALENDAR_MCP_REDIRECT_URI=http://127.0.0.1:8000/calendar/oauth/callback
 ~~~
