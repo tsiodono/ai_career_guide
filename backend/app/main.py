@@ -1,13 +1,16 @@
 """FastAPI entry point for the AI Career Guide demo."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+import json
 import logging
 import os
+from html import escape
 from secrets import token_urlsafe
 from threading import RLock
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, Query, Response
@@ -20,7 +23,15 @@ from app.agents.planner import create_roadmap, RoadmapValidationError
 from app.resume_pdf import MAX_PDF_BYTES, ResumePDFError, extract_resume_text
 from app.roadmap_pdf import render_roadmap_pdf
 from app.usage import calculate_usage_cost
-from app.google_calendar_mcp import CalendarMCPError, begin_oauth, finish_oauth, list_tools
+from app.google_calendar_mcp import (
+    CalendarMCPError,
+    CalendarMCPUnknownOutcome,
+    begin_oauth,
+    create_calendar_event,
+    finish_oauth,
+    list_tools,
+)
+from app.agents.scheduler import ScheduleValidationError, create_schedule_proposal
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
     GapAnalysisResult, RoadmapDraft, SkillCorrection,
@@ -37,6 +48,13 @@ from app.schemas import (
     RoadmapRunInput, 
     RoadmapState,
     PlanningConstraints,
+    SchedulerInput,
+    ScheduleProposal,
+    ScheduleProposalRecord,
+    ScheduleState,
+    ScheduleApprovalRequest,
+    ScheduleExecutionResult,
+    CommitApprovedScheduleArgs,
     UsageStage,
     UsageSummary,
 )
@@ -156,6 +174,19 @@ def invalidate_gap(session: dict[str, Any]) -> None:
 def invalidate_roadmap(session: dict[str, Any]) -> None:
     session.pop("roadmap", None)
     session.pop("roadmap_request", None)
+    active_schedule = session.get("schedule_proposal")
+    if not active_schedule or active_schedule.get("execution_status") != "running":
+        session.pop("schedule_proposal", None)
+        session.pop("schedule_request", None)
+
+
+def schedule_state(session: dict[str, Any]) -> ScheduleState:
+    record = session.get("schedule_proposal")
+    return ScheduleState(
+        proposal=ScheduleProposalRecord.model_validate(record) if record else None,
+        proposal_in_progress=session.get("schedule_request") is not None,
+        usage=usage_summary(session),
+    )
 
 
 def gap_state(session: dict[str, Any]) -> GapState:
@@ -178,7 +209,10 @@ def reset_current_session(
     session_id: str = Depends(get_current_session),
 ) -> dict[str, str]:
     with session_lock:
-        require_session(session_id)
+        session = require_session(session_id)
+        proposal = session.get("schedule_proposal")
+        if proposal and proposal.get("execution_status") == "running":
+            raise HTTPException(status_code=409, detail="Wait for Calendar event creation to finish before resetting this session.")
         del sessions[session_id]
     return {"status": "deleted"}
 
@@ -221,6 +255,194 @@ def read_calendar_mcp_tools() -> dict[str, Any]:
     except CalendarMCPError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"status": "connected", "server": "Google Calendar MCP", "tools": tools}
+
+
+def calendar_event_arguments(event: dict[str, Any]) -> dict[str, str]:
+    zone = ZoneInfo(event["time_zone"])
+    local_start = datetime.fromisoformat(event["start_at"]).astimezone(zone)
+    local_end = datetime.fromisoformat(event["end_at"]).astimezone(zone)
+    return {
+        "summary": event["title"],
+        "description": escape(event["details"]),
+        "startTime": local_start.replace(tzinfo=None).isoformat(timespec="seconds"),
+        "endTime": local_end.replace(tzinfo=None).isoformat(timespec="seconds"),
+        "timeZone": event["time_zone"],
+    }
+
+
+def calendar_event_details(result: dict[str, Any]) -> tuple[str | None, str | None]:
+    candidates = [result.get("structuredContent")]
+    candidates.extend(item.get("text") for item in result.get("content", []) if item.get("text"))
+    for candidate in candidates:
+        if isinstance(candidate, str):
+            try:
+                candidate = json.loads(candidate)
+            except ValueError:
+                continue
+        if not isinstance(candidate, dict):
+            continue
+        for item in (candidate, candidate.get("event"), candidate.get("resource")):
+            if isinstance(item, dict) and (item.get("id") or item.get("htmlLink")):
+                return item.get("id"), item.get("htmlLink")
+    return None, None
+
+
+@app.get("/sessions/current/schedule", response_model=ScheduleState)
+def read_schedule(session_id: str = Depends(get_current_session)) -> ScheduleState:
+    with session_lock:
+        return schedule_state(require_session(session_id))
+
+
+@app.post("/sessions/current/schedule/proposal", response_model=ScheduleState)
+def propose_schedule(request: SchedulerInput, session_id: str = Depends(get_current_session)) -> ScheduleState:
+    with session_lock:
+        session = require_session(session_id)
+        roadmap = session.get("roadmap")
+        constraints = session.get("planning_constraints")
+        if (roadmap is None or roadmap.get("status") != "ready_for_review"
+                or request.roadmap_version != session.get("roadmap_version")):
+            raise HTTPException(status_code=409, detail="Generate a current, reviewable roadmap first.")
+        if constraints is None:
+            raise HTTPException(status_code=409, detail="Save planning constraints before scheduling.")
+        if request.selected_roadmap_weeks > len(roadmap["weeks"]):
+            raise HTTPException(status_code=400, detail="Selected weeks exceed the current roadmap.")
+        if (request.schedule_start_date < date.fromisoformat(constraints["start_date"])
+                or request.schedule_start_date > date.fromisoformat(constraints["target_completion_date"])
+                or request.time_zone != constraints["time_zone"]):
+            raise HTTPException(status_code=400, detail="Use a start date and time zone from the saved planning constraints.")
+        if session.get("schedule_request"):
+            raise HTTPException(status_code=409, detail="Schedule proposal generation is already running.")
+        session.pop("schedule_proposal", None)
+        request_id = str(uuid4())
+        session["schedule_request"] = request_id
+        proposal_version = session.get("schedule_proposal_version", 0) + 1
+        roadmap_snapshot = deepcopy(roadmap)
+    try:
+        proposal = create_schedule_proposal(
+            client, MODEL_NAME, roadmap_snapshot, request, proposal_version,
+            on_usage=usage_recorder(session, "scheduler"),
+        )
+    except (OpenAIError, ValueError) as exc:
+        with session_lock:
+            if session.get("schedule_request") == request_id:
+                session.pop("schedule_request")
+        logger.error("Schedule proposal failed (error_type=%s, upstream_status=%s, request_id=%s)",
+                     type(exc).__name__, getattr(exc, "status_code", None), getattr(exc, "request_id", None))
+        raise HTTPException(status_code=504 if isinstance(exc, APITimeoutError) else 502,
+                            detail="Schedule proposal failed; adjust availability or retry.") from exc
+    with session_lock:
+        if (sessions.get(session_id) is not session or session.get("schedule_request") != request_id
+                or session.get("roadmap_version") != request.roadmap_version):
+            raise HTTPException(status_code=409, detail="Roadmap inputs changed while making the schedule.")
+        session["schedule_proposal_version"] = proposal_version
+        session["schedule_proposal"] = ScheduleProposalRecord(
+            proposal_id=str(uuid4()),
+            proposal=proposal,
+            approval_status="pending",
+            approved_at=None,
+            execution_status="not_started",
+            execution_results=[],
+        ).model_dump(mode="json")
+        session.pop("schedule_request")
+        return schedule_state(session)
+
+
+@app.put("/sessions/current/schedule/approval", response_model=ScheduleState)
+def approve_schedule(request: ScheduleApprovalRequest, session_id: str = Depends(get_current_session)) -> ScheduleState:
+    with session_lock:
+        session = require_session(session_id)
+        record = session.get("schedule_proposal")
+        if (record is None or record["proposal_id"] != request.proposal_id
+                or record["proposal"]["proposal_version"] != request.proposal_version
+                or record["proposal"]["status"] != "ready_for_confirmation"):
+            raise HTTPException(status_code=409, detail="Reload and review the current schedule proposal.")
+        if record["execution_status"] != "not_started":
+            raise HTTPException(status_code=409, detail="This schedule has already entered execution.")
+        if record["approval_status"] != "pending":
+            raise HTTPException(status_code=409, detail="This proposal has already been approved or rejected.")
+        if request.decision == "approve":
+            record["approval_status"] = "approved"
+            record["approved_at"] = datetime.now(timezone.utc).isoformat()
+        else:
+            record["approval_status"] = "rejected"
+        return schedule_state(session)
+
+
+@app.post("/sessions/current/schedule/commit", response_model=ScheduleState)
+def commit_approved_schedule(request: CommitApprovedScheduleArgs,
+                             session_id: str = Depends(get_current_session)) -> ScheduleState:
+    with session_lock:
+        session = require_session(session_id)
+        record = session.get("schedule_proposal")
+        if record is None or record["proposal_id"] != request.proposal_id:
+            raise HTTPException(status_code=404, detail="Schedule proposal not found.")
+        if record["approval_status"] != "approved":
+            raise HTTPException(status_code=409, detail="Approve this exact proposal before creating events.")
+        if record["execution_status"] != "not_started":
+            raise HTTPException(status_code=409, detail="This proposal has already been submitted; do not retry it.")
+        proposal = record["proposal"]
+        if (proposal["roadmap_version"] != session.get("roadmap_version")
+                or proposal["proposal_version"] != session.get("schedule_proposal_version")):
+            raise HTTPException(status_code=409, detail="This approved schedule is stale. Generate and approve a new proposal.")
+        record["execution_status"] = "running"
+        events = deepcopy(proposal["events"])
+
+    results = []
+    outcome_unknown = False
+    for index, event in enumerate(events):
+        try:
+            tool_result = create_calendar_event(calendar_event_arguments(event))
+            event_id, event_url = calendar_event_details(tool_result)
+            if not event_id and not event_url:
+                raise CalendarMCPUnknownOutcome(
+                    "Google returned no event identifier or link. Check Calendar before taking further action."
+                )
+            results.append(ScheduleExecutionResult(
+                event_index=index,
+                task_ids=event["task_ids"],
+                status="created",
+                event_id=event_id,
+                event_url=event_url,
+            ).model_dump(mode="json"))
+        except CalendarMCPUnknownOutcome as exc:
+            outcome_unknown = True
+            results.append(ScheduleExecutionResult(
+                event_index=index,
+                task_ids=event["task_ids"],
+                status="unknown",
+                message=str(exc),
+            ).model_dump(mode="json"))
+            break
+        except CalendarMCPError as exc:
+            results.append(ScheduleExecutionResult(
+                event_index=index,
+                task_ids=event["task_ids"],
+                status="failed",
+                message=str(exc)[:500],
+            ).model_dump(mode="json"))
+        except Exception as exc:
+            logger.error("Unexpected Calendar MCP write failure (error_type=%s)", type(exc).__name__)
+            outcome_unknown = True
+            results.append(ScheduleExecutionResult(
+                event_index=index,
+                task_ids=event["task_ids"],
+                status="unknown",
+                message="The app could not confirm whether Google created this event. Check Calendar before retrying.",
+            ).model_dump(mode="json"))
+            break
+
+    with session_lock:
+        current = session.get("schedule_proposal")
+        if sessions.get(session_id) is not session or current is None or current["proposal_id"] != request.proposal_id:
+            raise HTTPException(status_code=409, detail="Session changed while sending the approved schedule.")
+        current["execution_results"] = results
+        if outcome_unknown:
+            current["execution_status"] = "unknown"
+        elif all(item["status"] == "created" for item in results):
+            current["execution_status"] = "complete"
+        else:
+            current["execution_status"] = "partial"
+        return schedule_state(session)
 
 
 @app.post("/sessions", status_code=201)
