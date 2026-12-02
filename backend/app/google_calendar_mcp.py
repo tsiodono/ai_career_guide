@@ -14,7 +14,9 @@ import httpx
 import keyring
 
 
-MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1"
+# This client uses the application's explicit approval UI and does not implement
+# MCP form elicitation, so use Google's self-mode endpoint for the tool calls.
+MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1self"
 REDIRECT_URI = os.getenv(
     "GOOGLE_CALENDAR_MCP_REDIRECT_URI",
     "http://127.0.0.1:8000/calendar/oauth/callback",
@@ -35,6 +37,10 @@ _pending_states: dict[str, datetime] = {}
 
 class CalendarMCPError(RuntimeError):
     """A safe-to-log connection or authorization failure."""
+
+
+class CalendarMCPUnknownOutcome(CalendarMCPError):
+    """The server may have completed a write before the connection failed."""
 
 
 def _credentials() -> tuple[str, str]:
@@ -140,9 +146,11 @@ def _rpc(
     params: dict[str, Any] | None = None,
     session_id: str | None = None,
     protocol_version: str | None = None,
+    unknown_on_transport_error: bool = False,
 ) -> tuple[dict[str, Any] | None, httpx.Headers]:
+    access_token = _access_token()
     headers = {
-        "Authorization": f"Bearer {_access_token()}",
+        "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
@@ -159,10 +167,18 @@ def _rpc(
         response = client.post(MCP_URL, headers=headers, json=body)
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
+        if unknown_on_transport_error and exc.response.status_code >= 500:
+            raise CalendarMCPUnknownOutcome(
+                "Google Calendar did not confirm whether it created the event. Check Calendar before retrying."
+            ) from exc
         raise CalendarMCPError(
             f"Google Calendar MCP returned HTTP {exc.response.status_code}. Check OAuth access and enabled APIs."
         ) from exc
     except httpx.HTTPError as exc:
+        if unknown_on_transport_error:
+            raise CalendarMCPUnknownOutcome(
+                "The connection ended before Google Calendar confirmed whether it created the event. Check Calendar before retrying."
+            ) from exc
         raise CalendarMCPError("Could not reach the Google Calendar MCP server.") from exc
 
     if response.status_code == 202 or not response.content:
@@ -188,30 +204,35 @@ def _rpc(
     return result, response.headers
 
 
+def _initialize(client: httpx.Client) -> tuple[str | None, str]:
+    initialized, headers = _rpc(
+        client,
+        "initialize",
+        1,
+        {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "ai-career-guide", "version": "0.1.0"},
+        },
+    )
+    if initialized is None:
+        raise CalendarMCPError("Google Calendar MCP did not complete protocol initialization.")
+    session_id = headers.get("Mcp-Session-Id")
+    protocol_version = initialized.get("result", {}).get("protocolVersion", "2025-03-26")
+    _rpc(
+        client,
+        "notifications/initialized",
+        None,
+        session_id=session_id,
+        protocol_version=protocol_version,
+    )
+    return session_id, protocol_version
+
+
 def list_tools() -> list[dict[str, Any]]:
     """Initialize an MCP session and list available tools without calling them."""
     with httpx.Client(timeout=30.0) as client:
-        initialized, headers = _rpc(
-            client,
-            "initialize",
-            1,
-            {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "ai-career-guide", "version": "0.1.0"},
-            },
-        )
-        if initialized is None:
-            raise CalendarMCPError("Google Calendar MCP did not complete protocol initialization.")
-        session_id = headers.get("Mcp-Session-Id")
-        protocol_version = initialized.get("result", {}).get("protocolVersion", "2025-03-26")
-        _rpc(
-            client,
-            "notifications/initialized",
-            None,
-            session_id=session_id,
-            protocol_version=protocol_version,
-        )
+        session_id, protocol_version = _initialize(client)
         result, _ = _rpc(
             client,
             "tools/list",
@@ -223,3 +244,39 @@ def list_tools() -> list[dict[str, Any]]:
     if result is None:
         raise CalendarMCPError("Google Calendar MCP returned no tool list.")
     return result.get("result", {}).get("tools", [])
+
+
+def create_calendar_event(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call only Google's create_event MCP tool with backend-validated arguments."""
+    with httpx.Client(timeout=30.0) as client:
+        session_id, protocol_version = _initialize(client)
+        available = _rpc(
+            client,
+            "tools/list",
+            2,
+            params={},
+            session_id=session_id,
+            protocol_version=protocol_version,
+        )[0]
+        tools = available.get("result", {}).get("tools", []) if available else []
+        if not any(tool.get("name") == "create_event" for tool in tools):
+            raise CalendarMCPError("Google Calendar MCP does not expose the create_event tool.")
+        response, _ = _rpc(
+            client,
+            "tools/call",
+            3,
+            params={"name": "create_event", "arguments": arguments},
+            session_id=session_id,
+            protocol_version=protocol_version,
+            unknown_on_transport_error=True,
+        )
+    if response is None:
+        raise CalendarMCPUnknownOutcome(
+            "Google Calendar did not return the event result. Check Calendar before retrying."
+        )
+    result = response.get("result", {})
+    if result.get("isError"):
+        contents = result.get("content", [])
+        message = next((item.get("text") for item in contents if item.get("text")), "Event creation failed.")
+        raise CalendarMCPError(message[:500])
+    return result
