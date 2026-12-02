@@ -6,4 +6,5 @@ python-dotenv
 pypdf
 python-multipart
 httpx
+keyring
 reportlab>=4.4,<6
