@@ -23,11 +23,13 @@ def analyze_career_interests(
     model: str,
     job_postings: list[dict[str, object]],
     user_answers: list[dict[str, str]] | None = None,
+    remaining_questions: int = 6,
     on_usage: Callable[[str, ResponseUsage], None] | None = None,
 ) -> CareerAnalysisResult:
     input_data = {
         "job_postings": job_postings,
         "user_answers": user_answers or [],
+        "remaining_questions": remaining_questions,
     }
 
     response = client.responses.parse(
@@ -45,6 +47,8 @@ def analyze_career_interests(
         raise CareerAnalysisValidationError("The model did not return structured output.")
 
     result = response.output_parsed
+    if len(result.questions) > min(3, remaining_questions):
+        raise CareerAnalysisValidationError("The model exceeded the remaining career question limit.")
     validate_posting_sources(result, job_postings)
     return result
 
