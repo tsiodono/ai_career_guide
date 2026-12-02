@@ -21,7 +21,7 @@ When the proposal is missing, stale, or not approved:
 5. Use the supplied dates and zone. Return ISO 8601 local date-times with the IANA time-zone identifier, or the exact format required by the backend schema.
 6. If dates, time zone, or availability are missing or inconsistent, return `needs_user_input`. Do not invent a schedule.
 
-Return a structured `ScheduleProposal` with `status`, `roadmap_version`, `proposal_version`, `time_zone`, concrete events, `frequency_summary`, `total_hours`, `uncovered_work`, and `calendar_conflicts_checked: false`. Do not call or request any Calendar or MCP tool during this phase. A proposal is not user approval.
+Return a structured `ScheduleProposal` with `status`, `roadmap_version`, `proposal_version`, `time_zone`, concrete events, `frequency_summary`, `total_hours`, `uncovered_work`, `calendar_conflicts_checked: false`, and `missing_information`. Copy the supplied roadmap and proposal versions exactly. For `needs_user_input`, return no events and use `missing_information` to name each missing value. For `ready_for_confirmation`, return an empty `missing_information` list. Keep each event tied to exactly one known roadmap task, within one stated availability window, and within the preferred session length. Keep the proposal to at most 50 events. Do not include attendees. Do not call or request any Calendar or MCP tool during this phase. A proposal is not user approval.
 
 ## Approved execution phase
 
