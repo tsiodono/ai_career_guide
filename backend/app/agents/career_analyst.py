@@ -1,6 +1,8 @@
 from pathlib import Path
 import json
+from typing import Callable
 from openai import OpenAI
+from openai.types.responses import ResponseUsage
 from app.schemas import CareerAnalysisResult
 
 
@@ -21,6 +23,7 @@ def analyze_career_interests(
     model: str,
     job_postings: list[dict[str, object]],
     user_answers: list[dict[str, str]] | None = None,
+    on_usage: Callable[[str, ResponseUsage], None] | None = None,
 ) -> CareerAnalysisResult:
     input_data = {
         "job_postings": job_postings,
@@ -34,6 +37,9 @@ def analyze_career_interests(
         text_format=CareerAnalysisResult,
         store=False,
     )
+
+    if response.usage is not None and on_usage is not None:
+        on_usage(response.model or model, response.usage)
 
     if response.output_parsed is None:
         raise CareerAnalysisValidationError("The model did not return structured output.")

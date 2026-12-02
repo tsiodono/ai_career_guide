@@ -1,6 +1,8 @@
 """Create and validate a roadmap against user-confirmed inputs."""
 import json
 from pathlib import Path
+from typing import Callable
+from openai.types.responses import ResponseUsage
 
 from app.schemas import RoadmapDraft
 
@@ -9,10 +11,12 @@ class RoadmapValidationError(ValueError):
     """Safe description of a rejected roadmap."""
 
 
-def create_roadmap(client, model, career, gap, gap_version, corrections, constraints):
+def create_roadmap(client, model, career, gap, gap_version, corrections, constraints, on_usage: Callable[[str, ResponseUsage], None] | None = None):
     prompt = (Path(__file__).resolve().parents[1] / "prompts" / "planner.md").read_text(encoding="utf-8")
     inputs = {"confirmed_career_summary": career, "gap_analysis": gap, "gap_analysis_version": gap_version, "user_corrections": corrections, "constraints": constraints.model_dump(mode="json")}
     response = client.responses.parse(model=model, instructions=prompt, input=json.dumps(inputs, ensure_ascii=False), text_format=RoadmapDraft, store=False)
+    if response.usage is not None and on_usage is not None:
+        on_usage(response.model or model, response.usage)
     result = response.output_parsed
     if result is None or result.career_summary_version != career["version"] or result.gap_analysis_version != gap_version:
         raise RoadmapValidationError("Missing output or incorrect input versions.")

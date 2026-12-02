@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 import unicodedata
+from typing import Callable
+from openai.types.responses import ResponseUsage
 
 from app.schemas import GapAnalysisResult
 
@@ -9,13 +11,15 @@ class GapAnalysisValidationError(ValueError):
     """A safe application-generated reason a model result was rejected."""
 
 
-def analyze_gap(client, model, career, resume):
+def analyze_gap(client, model, career, resume, on_usage: Callable[[str, ResponseUsage], None] | None = None):
     prompt = (Path(__file__).resolve().parents[1] / "prompts" / "gap_analyst.md").read_text(encoding="utf-8")
     response = client.responses.parse(
         model=model, instructions=prompt,
         input=json.dumps({"confirmed_career_summary": career, "resume": resume}, ensure_ascii=False),
         text_format=GapAnalysisResult, store=False,
     )
+    if response.usage is not None and on_usage is not None:
+        on_usage(response.model or model, response.usage)
     result = response.output_parsed
     if result is None or result.career_summary_version != career["version"]:
         raise GapAnalysisValidationError("Invalid gap analysis version or missing output")
