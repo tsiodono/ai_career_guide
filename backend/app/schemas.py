@@ -56,6 +56,7 @@ class CareerQuestion(SchemaModel):
 
 
 class CareerInterestsSummary(SchemaModel):
+    interest_narrative: str = ""
     target_role_families: list[str]
     interest_themes: list[str]
     preferred_responsibilities: list[str]
@@ -501,8 +502,11 @@ class CareerConfirmationInput(SchemaModel):
     version: int = Field(ge=1)
 
 
+UsageStageName = Literal["career_analysis", "gap_analysis", "roadmap", "scheduler"]
+
+
 class UsageStage(SchemaModel):
-    stage: Literal["career_analysis", "gap_analysis", "roadmap", "scheduler"]
+    stage: UsageStageName
     model: str
     calls: int
     input_tokens: int
