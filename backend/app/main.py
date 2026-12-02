@@ -17,6 +17,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, Q
 from fastapi.responses import RedirectResponse
 from openai import APITimeoutError, OpenAI, OpenAIError
 from openai.types.responses import ResponseUsage
+from pydantic import ValidationError as PydanticValidationError
 
 from app.agents.gap_analyst import GapAnalysisValidationError, analyze_gap
 from app.agents.planner import create_roadmap, RoadmapValidationError
@@ -56,6 +57,7 @@ from app.schemas import (
     ScheduleExecutionResult,
     CommitApprovedScheduleArgs,
     UsageStage,
+    UsageStageName,
     UsageSummary,
 )
 
@@ -97,7 +99,7 @@ def get_current_session(
 
 def usage_summary(session: dict[str, Any]) -> UsageSummary:
     calls = session.get("usage_calls", [])
-    groups: dict[tuple[str, str], list[ResponseUsage]] = {}
+    groups: dict[tuple[UsageStageName, str], list[ResponseUsage]] = {}
     for call in calls:
         groups.setdefault((call["stage"], call["model"]), []).append(call["usage"])
 
@@ -138,7 +140,7 @@ def usage_summary(session: dict[str, Any]) -> UsageSummary:
     )
 
 
-def usage_recorder(session: dict[str, Any], stage: str):
+def usage_recorder(session: dict[str, Any], stage: UsageStageName):
     def record(model: str, usage: ResponseUsage) -> None:
         with session_lock:
             session.setdefault("usage_calls", []).append({
@@ -267,6 +269,7 @@ def calendar_event_arguments(event: dict[str, Any]) -> dict[str, str]:
         "startTime": local_start.replace(tzinfo=None).isoformat(timespec="seconds"),
         "endTime": local_end.replace(tzinfo=None).isoformat(timespec="seconds"),
         "timeZone": event["time_zone"],
+        "calendarId": os.getenv("GOOGLE_CALENDAR_ID", "").strip() or "primary",
     }
 
 
@@ -526,6 +529,7 @@ def create_career_analysis(
         session["career_request"] = request_id
         job_postings = deepcopy(session["job_postings"])
         user_answers = deepcopy(list(session["career_answers"].values()))
+        remaining_questions = max(0, 6 - len(user_answers))
 
     try:
         result = analyze_career_interests(
@@ -533,6 +537,7 @@ def create_career_analysis(
             model=MODEL_NAME,
             job_postings=job_postings,
             user_answers=user_answers,
+            remaining_questions=remaining_questions,
             on_usage=usage_recorder(session, "career_analysis"),
         )
     except (OpenAIError, ValueError) as exc:
@@ -592,6 +597,8 @@ def confirm_career_analysis(
         if existing is not None:
             return ConfirmedCareerSummary.model_validate(existing)
         result = CareerAnalysisResult.model_validate(analysis)
+        if result.summary is None:
+            raise HTTPException(status_code=409, detail="A ready career summary is required before confirmation.")
         confirmation = ConfirmedCareerSummary(
             version=request.version,
             summary=result.summary,
@@ -660,7 +667,7 @@ def run_gap(request: GapRunInput, session_id: str = Depends(get_current_session)
         # Log diagnostic categories without model output or resume contents.
         validation_detail = str(exc) if isinstance(exc, GapAnalysisValidationError) else None
         schema_errors = None
-        if hasattr(exc, "errors"):
+        if isinstance(exc, PydanticValidationError):
             schema_errors = [
                 {"type": error["type"], "loc": error["loc"]}
                 for error in exc.errors(include_input=False, include_context=False)
