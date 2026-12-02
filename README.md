@@ -95,3 +95,14 @@ Open http://127.0.0.1:5173. The development server proxies API requests to the b
 ## Roadmap PDF template
 
 Completed roadmap drafts can be downloaded from the Plan screen as PDFs. Install the updated backend requirements before starting Uvicorn. The fixed template is implemented in `backend/app/roadmap_pdf.py`; export uses saved session data and makes no model request. PDFs are labeled drafts. The export route requires the session header and current roadmap version.
+
+## Model usage
+
+Successful Responses API calls record model-reported input, cached-input,
+output, and reasoning token counts by workflow stage. The app calculates an
+estimated USD cost using the bundled class pricing table in
+`backend/app/usage.py` and shows the session totals in the workspace footer.
+Pricing is available only for models listed in that table; update the rates
+when provider prices change. Usage totals stay in the in-memory session and
+clear when the session is reset or the backend restarts. Prompts and uploaded
+document text are not stored as part of usage tracking.
