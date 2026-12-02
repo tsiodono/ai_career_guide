@@ -8,6 +8,7 @@ Compare the confirmed career interests with the user's resume and optional Linke
 
 - User-confirmed career summary and its version.
 - Job requirements in the confirmed career summary.
+- The user's detailed confirmed interest narrative. Use it to select and explain the most relevant skills and how they support the work the user wants to do. Do not infer skills from interests alone.
 - Resume text with a document ID and excerpt ID. Cite these IDs for resume evidence.
 - Prior assessment, only when the orchestrator requests an update.
 
