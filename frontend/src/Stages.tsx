@@ -290,6 +290,8 @@ export function Direction({
                 {summary.target_role_families.join(" / ")}
               </h3>
               <h3>What draws you in</h3>
+              {summary.interest_narrative && <p>{summary.interest_narrative}</p>}
+              <p>{summary.interest_narrative}</p>
               <ul>
                 {summary.interest_themes.map((x) => (
                   <li key={x}>{x}</li>

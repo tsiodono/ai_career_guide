@@ -11,6 +11,7 @@ export interface Requirement {
   source_document_ids: string[];
 }
 export interface Summary {
+  interest_narrative: string;
   target_role_families: string[];
   interest_themes: string[];
   preferred_responsibilities: string[];
