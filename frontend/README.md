@@ -39,7 +39,7 @@ Only the session identifier is stored in `sessionStorage`. Posting drafts, answe
 
 ## Current API limitations
 
-The implemented checkout has no review, approval, calendar, task-progress or individual posting-edit/delete routes. The interface has no controls implying those capabilities exist.
+The implemented checkout has Calendar schedule proposal, approval/rejection and commit routes, and the interface exposes that flow. It has no task-progress or individual posting-edit/delete routes. Calendar schedules are proposed from user-entered availability; the backend does not read existing events or check free/busy conflicts. The app also has no roadmap review endpoint or automatic roadmap revision.
 
 The API cannot return submitted postings or résumé text, the posting count, past question wording, or a résumé-saved flag. On reconnection the interface reloads career state and explains those limits; the collection count is marked unavailable until an add response supplies it. Backend limits remain authoritative for previously saved text. A résumé must be saved again before comparing skills.
 
