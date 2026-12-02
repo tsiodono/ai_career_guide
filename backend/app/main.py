@@ -11,12 +11,16 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, Query, Response
+from fastapi.responses import RedirectResponse
 from openai import APITimeoutError, OpenAI, OpenAIError
+from openai.types.responses import ResponseUsage
 
 from app.agents.gap_analyst import GapAnalysisValidationError, analyze_gap
 from app.agents.planner import create_roadmap, RoadmapValidationError
 from app.resume_pdf import MAX_PDF_BYTES, ResumePDFError, extract_resume_text
 from app.roadmap_pdf import render_roadmap_pdf
+from app.usage import calculate_usage_cost
+from app.google_calendar_mcp import CalendarMCPError, begin_oauth, finish_oauth, list_tools
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
     GapAnalysisResult, RoadmapDraft, SkillCorrection,
@@ -33,6 +37,8 @@ from app.schemas import (
     RoadmapRunInput, 
     RoadmapState,
     PlanningConstraints,
+    UsageStage,
+    UsageSummary,
 )
 
 load_dotenv()
@@ -71,12 +77,67 @@ def get_current_session(
     return x_session_id
 
 
+def usage_summary(session: dict[str, Any]) -> UsageSummary:
+    calls = session.get("usage_calls", [])
+    groups: dict[tuple[str, str], list[ResponseUsage]] = {}
+    for call in calls:
+        groups.setdefault((call["stage"], call["model"]), []).append(call["usage"])
+
+    stages = []
+    for (stage, model), usages in groups.items():
+        stages.append(UsageStage(
+            stage=stage,
+            model=model,
+            calls=len(usages),
+            input_tokens=sum(item.input_tokens for item in usages),
+            cached_input_tokens=sum(
+                getattr(getattr(item, "input_tokens_details", None), "cached_tokens", 0) or 0
+                for item in usages
+            ),
+            output_tokens=sum(item.output_tokens for item in usages),
+            reasoning_tokens=sum(
+                getattr(getattr(item, "output_tokens_details", None), "reasoning_tokens", 0) or 0
+                for item in usages
+            ),
+            cost_usd=calculate_usage_cost([(model, item) for item in usages]),
+        ))
+
+    all_usage = [(call["model"], call["usage"]) for call in calls]
+    return UsageSummary(
+        calls=len(calls),
+        input_tokens=sum(item.input_tokens for _, item in all_usage),
+        cached_input_tokens=sum(
+            getattr(getattr(item, "input_tokens_details", None), "cached_tokens", 0) or 0
+            for _, item in all_usage
+        ),
+        output_tokens=sum(item.output_tokens for _, item in all_usage),
+        reasoning_tokens=sum(
+            getattr(getattr(item, "output_tokens_details", None), "reasoning_tokens", 0) or 0
+            for _, item in all_usage
+        ),
+        cost_usd=calculate_usage_cost(all_usage),
+        by_stage=stages,
+    )
+
+
+def usage_recorder(session: dict[str, Any], stage: str):
+    def record(model: str, usage: ResponseUsage) -> None:
+        with session_lock:
+            session.setdefault("usage_calls", []).append({
+                "stage": stage,
+                "model": model,
+                "usage": usage,
+            })
+    return record
+
+
 def career_state(session: dict[str, Any]) -> CareerAnalysisState:
     return CareerAnalysisState(
         version=session["career_version"],
         analysis=session.get("career_analysis"),
         confirmed_summary=session.get("confirmed_career_summary"),
         analysis_in_progress=session.get("career_request") is not None,
+        usage=usage_summary(session),
     )
 
 
@@ -100,7 +161,8 @@ def invalidate_roadmap(session: dict[str, Any]) -> None:
 def gap_state(session: dict[str, Any]) -> GapState:
     return GapState(version=session.get("gap_version", 0), analysis=session.get("gap_analysis"),
                     corrections=list(session.get("gap_corrections", {}).values()),
-                    analysis_in_progress=session.get("gap_request") is not None)
+                    analysis_in_progress=session.get("gap_request") is not None,
+                    usage=usage_summary(session))
 
 @app.get("/sessions/current")
 def read_current_session(
@@ -126,6 +188,41 @@ def health_check() -> dict[str, str]:
     return {"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
+@app.get("/calendar/oauth/start", include_in_schema=False)
+def start_calendar_oauth() -> RedirectResponse:
+    try:
+        return RedirectResponse(begin_oauth(), status_code=302)
+    except CalendarMCPError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/calendar/oauth/callback", include_in_schema=False)
+def calendar_oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> dict[str, str]:
+    if error:
+        raise HTTPException(status_code=400, detail="Google authorization was cancelled or denied.")
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Google did not return the required authorization response.")
+    try:
+        finish_oauth(code, state)
+    except CalendarMCPError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "connected", "next": "Open /calendar/mcp/tools to check the connection."}
+
+
+@app.get("/calendar/mcp/tools")
+def read_calendar_mcp_tools() -> dict[str, Any]:
+    """Read-only MCP connection check; does not execute any Calendar tools."""
+    try:
+        tools = list_tools()
+    except CalendarMCPError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"status": "connected", "server": "Google Calendar MCP", "tools": tools}
+
+
 @app.post("/sessions", status_code=201)
 def create_session() -> dict[str, str]:
     session_id = token_urlsafe(16)
@@ -135,6 +232,7 @@ def create_session() -> dict[str, str]:
             "career_version": 0,
             "career_questions": {},
             "career_answers": {},
+            "usage_calls": [],
         }
     return {"session_id": session_id}
 
@@ -213,6 +311,7 @@ def create_career_analysis(
             model=MODEL_NAME,
             job_postings=job_postings,
             user_answers=user_answers,
+            on_usage=usage_recorder(session, "career_analysis"),
         )
     except (OpenAIError, ValueError) as exc:
         with session_lock:
@@ -328,7 +427,10 @@ def run_gap(request: GapRunInput, session_id: str = Depends(get_current_session)
         resume = deepcopy(session["resume"])
         career = deepcopy(career)
     try:
-        result = analyze_gap(client, MODEL_NAME, career, resume)
+        result = analyze_gap(
+            client, MODEL_NAME, career, resume,
+            on_usage=usage_recorder(session, "gap_analysis"),
+        )
     except (OpenAIError, ValueError) as exc:
         with session_lock:
             if session.get("gap_request") == request_id:
@@ -380,7 +482,7 @@ def correct_gap(request: GapCorrectionsInput, session_id: str = Depends(get_curr
         return gap_state(session)
 
 def roadmap_state(session: dict[str, Any]) -> RoadmapState:
-    return RoadmapState(version=session.get("roadmap_version", 0), constraints=session.get("planning_constraints"), roadmap=session.get("roadmap"), analysis_in_progress=session.get("roadmap_request") is not None)
+    return RoadmapState(version=session.get("roadmap_version", 0), constraints=session.get("planning_constraints"), roadmap=session.get("roadmap"), analysis_in_progress=session.get("roadmap_request") is not None, usage=usage_summary(session))
 
 
 @app.put("/sessions/current/planning-constraints", response_model=RoadmapState)
@@ -422,7 +524,10 @@ def run_roadmap(request: RoadmapRunInput, session_id: str = Depends(get_current_
         career, gap, corrections = deepcopy(career), deepcopy(gap), deepcopy(corrections)
         constraints = PlanningConstraints.model_validate(session["planning_constraints"])
     try:
-        result = create_roadmap(client, MODEL_NAME, career, gap, request.gap_version, corrections, constraints)
+        result = create_roadmap(
+            client, MODEL_NAME, career, gap, request.gap_version, corrections, constraints,
+            on_usage=usage_recorder(session, "roadmap"),
+        )
     except (OpenAIError, ValueError) as exc:
         with session_lock:
             if session.get("roadmap_request") == request_id:
