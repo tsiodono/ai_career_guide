@@ -501,6 +501,27 @@ class CareerConfirmationInput(SchemaModel):
     version: int = Field(ge=1)
 
 
+class UsageStage(SchemaModel):
+    stage: Literal["career_analysis", "gap_analysis", "roadmap"]
+    model: str
+    calls: int
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    reasoning_tokens: int
+    cost_usd: float | None
+
+
+class UsageSummary(SchemaModel):
+    calls: int
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    reasoning_tokens: int
+    cost_usd: float | None
+    by_stage: list[UsageStage]
+
+
 class CareerAnalysisState(SchemaModel):
     """API state surrounding model output; versions and confirmation are server-owned."""
 
@@ -508,6 +529,7 @@ class CareerAnalysisState(SchemaModel):
     analysis: CareerAnalysisResult | None
     confirmed_summary: ConfirmedCareerSummary | None
     analysis_in_progress: bool
+    usage: UsageSummary
 
 
 class ScheduleApprovalRequest(SchemaModel):
@@ -558,6 +580,7 @@ class GapState(SchemaModel):
     analysis: GapAnalysisResult | None
     corrections: list[SkillCorrection]
     analysis_in_progress: bool
+    usage: UsageSummary
 
 class RoadmapRunInput(SchemaModel):
     gap_version: int
@@ -568,3 +591,4 @@ class RoadmapState(SchemaModel):
     constraints: PlanningConstraints | None
     roadmap: RoadmapDraft | None
     analysis_in_progress: bool
+    usage: UsageSummary
