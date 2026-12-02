@@ -431,6 +431,57 @@ details > summary {
   flex-wrap: wrap;
   margin: 22px 0;
 }
+.schedule-panel {
+  margin-top: 36px;
+  padding-top: 26px;
+  border-top: 1px solid var(--stone);
+}
+.schedule-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  border: 1px solid var(--stone);
+  padding: 12px 14px;
+  margin: 18px 0;
+}
+.schedule-days legend {
+  padding-inline: 5px;
+  font-weight: 600;
+}
+.schedule-days label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+.schedule-days input {
+  width: auto;
+}
+.schedule-review,
+.schedule-results {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--stone);
+}
+.schedule-events {
+  display: grid;
+  gap: 12px;
+  padding-left: 24px;
+}
+.schedule-events li {
+  padding-left: 4px;
+}
+.schedule-events strong,
+.schedule-events span,
+.schedule-events small {
+  display: block;
+}
+.schedule-events span {
+  margin: 3px 0;
+}
+.schedule-results li {
+  overflow-wrap: anywhere;
+}
 .annotation {
   border-left: 2px solid var(--stone);
   padding: 4px 0 4px 18px;

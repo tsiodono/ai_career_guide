@@ -1,4 +1,12 @@
-import type { Career, Gap, Roadmap, Constraints, Correction } from "./types";
+import type {
+  Career,
+  Gap,
+  Roadmap,
+  Constraints,
+  Correction,
+  SchedulerInput,
+  ScheduleState,
+} from "./types";
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -61,6 +69,7 @@ export const api = {
   career: (s: string) => request<Career>(base + "/career-analysis", s),
   gap: (s: string) => request<Gap>(base + "/gap-analysis", s),
   roadmap: (s: string) => request<Roadmap>(base + "/roadmap", s),
+  schedule: (s: string) => request<ScheduleState>(base + "/schedule", s),
   posting: (s: string, text: string) =>
     request<{ saved_count: number }>(base + "/job-postings", s, "POST", {
       text,
@@ -96,6 +105,23 @@ export const api = {
     request<Roadmap>(base + "/planning-constraints", s, "PUT", body),
   plan: (s: string, gap_version: number) =>
     request<Roadmap>(base + "/roadmap", s, "POST", { gap_version }),
+  proposeSchedule: (s: string, input: SchedulerInput) =>
+    request<ScheduleState>(base + "/schedule/proposal", s, "POST", input),
+  approveSchedule: (
+    s: string,
+    proposal_id: string,
+    proposal_version: number,
+    decision: "approve" | "reject",
+  ) =>
+    request<ScheduleState>(base + "/schedule/approval", s, "PUT", {
+      proposal_id,
+      proposal_version,
+      decision,
+    }),
+  commitSchedule: (s: string, proposal_id: string) =>
+    request<ScheduleState>(base + "/schedule/commit", s, "POST", {
+      proposal_id,
+    }),
 };
 
 export async function exportRoadmapPdf(

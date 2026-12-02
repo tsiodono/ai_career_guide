@@ -9,6 +9,8 @@ import type {
   Choice,
   Question,
   Evidence,
+  ScheduleRecord,
+  SchedulerInput,
 } from "./types";
 import type { Run } from "./App";
 import {
@@ -679,15 +681,27 @@ export function Skills({
 export function Plan({
   gap,
   roadmap,
+  schedule,
   run,
   onGenerate,
+  onPropose,
+  onApproval,
+  onCommit,
   onDownload,
   onBack,
 }: {
   gap: Gap | null;
   roadmap: Roadmap | null;
+  schedule: ScheduleRecord | null;
   run: Run;
   onGenerate: (c: Constraints) => Promise<void>;
+  onPropose: (input: SchedulerInput) => Promise<void>;
+  onApproval: (
+    proposalId: string,
+    proposalVersion: number,
+    decision: "approve" | "reject",
+  ) => Promise<void>;
+  onCommit: (proposalId: string) => Promise<void>;
   onDownload?: () => Promise<void>;
   onBack: () => void;
 }) {
@@ -921,10 +935,20 @@ export function Plan({
                 </details>
               )}
               <p className="muted">
-                This is a roadmap draft. Review, approval, and calendar
-                scheduling are not available in this version.
+                This is a learning draft. Calendar conflicts are not checked;
+                events are sent only after you review and approve a schedule.
               </p>
             </section>
+          )}
+          {plan?.status === "ready_for_review" && roadmap?.constraints && (
+            <SchedulePanel
+              roadmap={roadmap}
+              schedule={schedule}
+              run={run}
+              onPropose={onPropose}
+              onApproval={onApproval}
+              onCommit={onCommit}
+            />
           )}
         </div>
         <Note title="A realistic commitment">
@@ -946,5 +970,274 @@ export function Plan({
         </Note>
       </div>
     </>
+  );
+}
+
+const weekdays = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+];
+
+function SchedulePanel({
+  roadmap,
+  schedule,
+  run,
+  onPropose,
+  onApproval,
+  onCommit,
+}: {
+  roadmap: Roadmap;
+  schedule: ScheduleRecord | null;
+  run: Run;
+  onPropose: (input: SchedulerInput) => Promise<void>;
+  onApproval: (
+    proposalId: string,
+    proposalVersion: number,
+    decision: "approve" | "reject",
+  ) => Promise<void>;
+  onCommit: (proposalId: string) => Promise<void>;
+}) {
+  const plan = roadmap.roadmap!;
+  const constraints = roadmap.constraints!;
+  const [days, setDays] = useState<string[]>([]);
+  const [startTime, setStartTime] = useState("18:00");
+  const [endTime, setEndTime] = useState("20:00");
+  const [scheduleStartDate, setScheduleStartDate] = useState(constraints.start_date);
+  const [weeks, setWeeks] = useState(1);
+  const [sessionMinutes, setSessionMinutes] = useState(60);
+  const record = schedule;
+  const proposal = record?.proposal;
+  const executionFinished = !!record && record.execution_status !== "not_started";
+  const validWindow = startTime < endTime;
+  const toggleDay = (day: string) =>
+    setDays((current) =>
+      current.includes(day) ? current.filter((item) => item !== day) : [...current, day],
+    );
+
+  const propose = (event: FormEvent) => {
+    event.preventDefault();
+    const input: SchedulerInput = {
+      roadmap_version: roadmap.version,
+      schedule_start_date: scheduleStartDate,
+      selected_roadmap_weeks: weeks,
+      time_zone: constraints.time_zone,
+      availability: days.map((day_of_week) => ({
+        day_of_week,
+        start_time: startTime,
+        end_time: endTime,
+      })),
+      preferred_session_minutes: sessionMinutes,
+    };
+    void run("Preparing a study schedule for your review…", () => onPropose(input));
+  };
+
+  return (
+    <section className="schedule-panel">
+      <div className="section-label">
+        <h2>Schedule study sessions</h2>
+        <span>Google Calendar</span>
+      </div>
+      <p>
+        Choose the times you can study. The app does not check your existing
+        calendar for conflicts.
+      </p>
+      {(!executionFinished || !record) && (
+        <form className="constraints" onSubmit={propose}>
+          <div className="form-grid">
+            <label>
+              Start scheduling on
+              <input
+                type="date"
+                required
+                min={constraints.start_date}
+                max={constraints.target_completion_date}
+                value={scheduleStartDate}
+                onChange={(event) => setScheduleStartDate(event.target.value)}
+              />
+            </label>
+            <label>
+              Number of roadmap weeks
+              <select
+                value={weeks}
+                onChange={(event) => setWeeks(Number(event.target.value))}
+              >
+                {plan.weeks.map((week) => (
+                  <option key={week.week_number} value={week.week_number}>
+                    {week.week_number}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Preferred session length
+              <select
+                value={sessionMinutes}
+                onChange={(event) => setSessionMinutes(Number(event.target.value))}
+              >
+                {[30, 45, 60, 90, 120].map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {minutes} minutes
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Available from
+              <input
+                type="time"
+                required
+                value={startTime}
+                onChange={(event) => setStartTime(event.target.value)}
+              />
+            </label>
+            <label>
+              Available until
+              <input
+                type="time"
+                required
+                value={endTime}
+                onChange={(event) => setEndTime(event.target.value)}
+              />
+            </label>
+          </div>
+          <fieldset className="schedule-days">
+            <legend>Days you’re available</legend>
+            {weekdays.map((day) => (
+              <label key={day}>
+                <input
+                  type="checkbox"
+                  checked={days.includes(day)}
+                  onChange={() => toggleDay(day)}
+                />
+                {day.slice(0, 1).toUpperCase() + day.slice(1)}
+              </label>
+            ))}
+          </fieldset>
+          {!validWindow && (
+            <p className="validation" role="alert">
+              The available-until time must be later than the available-from time.
+            </p>
+          )}
+          {days.length === 0 && <p className="muted">Choose at least one day.</p>}
+          <button disabled={days.length === 0 || !validWindow}>
+            {proposal ? "Create a new proposal" : "Suggest a schedule"}
+          </button>
+        </form>
+      )}
+      {proposal && (
+        <div className="schedule-review">
+          <div className="section-label">
+            <h3>Proposal {proposal.proposal_version}</h3>
+            {proposal.status === "ready_for_confirmation" && (
+              <span>{proposal.total_hours} hours · {proposal.events.length} events</span>
+            )}
+          </div>
+          {proposal.status === "needs_user_input" ? (
+            <div className="notice">
+              <h3>More information needed</h3>
+              <ul>
+                {proposal.missing_information.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </div>
+          ) : (
+            <>
+              <p>{proposal.frequency_summary.description}</p>
+              <ol className="schedule-events">
+                {proposal.events.map((event, index) => (
+                  <li key={`${event.start_at}-${index}`}>
+                    <strong>{event.title}</strong>
+                    <span>
+                      {new Intl.DateTimeFormat(undefined, {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        timeZone: proposal.time_zone,
+                      }).format(new Date(event.start_at))}
+                      {" – "}
+                      {new Intl.DateTimeFormat(undefined, {
+                        hour: "numeric",
+                        minute: "2-digit",
+                        timeZone: proposal.time_zone,
+                      }).format(new Date(event.end_at))}
+                    </span>
+                    <small>{event.details}</small>
+                  </li>
+                ))}
+              </ol>
+              {proposal.uncovered_work.length > 0 && (
+                <div className="notice">
+                  <strong>Some roadmap work is not scheduled.</strong>
+                  {proposal.uncovered_work.map((item) => (
+                    <p key={`${item.task_ids.join(",")}-${item.reason}`}>
+                      {item.remaining_hours} h remaining: {item.reason}
+                    </p>
+                  ))}
+                </div>
+              )}
+              <p className="muted">
+                These events will go to your primary calendar without attendees.
+                Review every date and time; existing Calendar conflicts have not been checked.
+              </p>
+              {record?.approval_status === "pending" && (
+                <div className="actions">
+                  <button onClick={() => void run("Approving this exact proposal…", () =>
+                    onApproval(record.proposal_id, proposal.proposal_version, "approve"))}>
+                    Approve this schedule
+                  </button>
+                  <button className="secondary" onClick={() => void run("Rejecting the proposal…", () =>
+                    onApproval(record.proposal_id, proposal.proposal_version, "reject"))}>
+                    Reject
+                  </button>
+                </div>
+              )}
+              {record?.approval_status === "approved" && record.execution_status === "not_started" && (
+                <div className="notice">
+                  <p>You approved these exact {proposal.events.length} events.</p>
+                  <button onClick={() => void run(`Creating ${proposal.events.length} approved events…`, () =>
+                    onCommit(record.proposal_id))}>
+                    Create events in Google Calendar
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          {record?.approval_status === "rejected" && <p>This proposal was rejected; no events were sent.</p>}
+          {record && record.execution_status !== "not_started" && (
+            <div className="schedule-results" role="status">
+              <h3>
+                {record.execution_status === "complete"
+                  ? "All approved events were created"
+                  : record.execution_status === "unknown"
+                    ? "Google’s result is uncertain"
+                    : record.execution_status === "running"
+                      ? "Creating approved events"
+                      : "Some approved events were not created"}
+              </h3>
+              {record.execution_status === "unknown" && (
+                <p>
+                  Check Google Calendar before taking any further action. The app will not retry this proposal, and events after the uncertain result were not attempted.
+                </p>
+              )}
+              <ul>
+                {record.execution_results.map((result) => (
+                  <li key={result.event_index}>
+                    Event {result.event_index + 1}: {result.status}
+                    {result.event_url && <> · <a href={result.event_url} target="_blank" rel="noreferrer">Open event</a></>}
+                    {result.message && ` · ${result.message}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

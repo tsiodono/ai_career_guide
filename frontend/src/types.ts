@@ -18,7 +18,7 @@ export interface Summary {
   recurring_job_requirements: Requirement[];
 }
 export interface UsageStage {
-  stage: "career_analysis" | "gap_analysis" | "roadmap";
+  stage: "career_analysis" | "gap_analysis" | "roadmap" | "scheduler";
   model: string;
   calls: number;
   input_tokens: number;
@@ -139,4 +139,55 @@ export interface Roadmap {
   } | null;
   analysis_in_progress: boolean;
   usage?: UsageSummary;
+}
+export interface SchedulerInput {
+  roadmap_version: number;
+  schedule_start_date: string;
+  selected_roadmap_weeks: number;
+  time_zone: string;
+  availability: {
+    day_of_week: string;
+    start_time: string;
+    end_time: string;
+  }[];
+  preferred_session_minutes: number;
+}
+export interface ScheduleProposal {
+  status: "ready_for_confirmation" | "needs_user_input";
+  roadmap_version: number;
+  proposal_version: number;
+  time_zone: string;
+  events: {
+    task_ids: string[];
+    title: string;
+    details: string;
+    start_at: string;
+    end_at: string;
+    time_zone: string;
+  }[];
+  frequency_summary: { sessions_per_week: number; description: string };
+  total_hours: number;
+  uncovered_work: { task_ids: string[]; remaining_hours: number; reason: string }[];
+  calendar_conflicts_checked: false;
+  missing_information: string[];
+}
+export interface ScheduleRecord {
+  proposal_id: string;
+  proposal: ScheduleProposal;
+  approval_status: "pending" | "approved" | "rejected";
+  approved_at: string | null;
+  execution_status: "not_started" | "running" | "complete" | "partial" | "unknown";
+  execution_results: {
+    event_index: number;
+    task_ids: string[];
+    status: "created" | "failed" | "unknown";
+    event_id: string | null;
+    event_url: string | null;
+    message: string | null;
+  }[];
+}
+export interface ScheduleState {
+  proposal: ScheduleRecord | null;
+  proposal_in_progress: boolean;
+  usage: UsageSummary;
 }

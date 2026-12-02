@@ -10,6 +10,8 @@ import type {
   Correction,
   Choice,
   UsageSummary,
+  SchedulerInput,
+  ScheduleRecord,
 } from "./types";
 import {
   normalize,
@@ -33,6 +35,7 @@ export default function App() {
     [career, setCareer] = useState<Career>(emptyCareer),
     [gap, setGap] = useState<Gap | null>(null),
     [roadmap, setRoadmap] = useState<Roadmap | null>(null);
+  const [schedule, setSchedule] = useState<ScheduleRecord | null>(null);
   const [postings, setPostings] = useState<string[]>([]),
     [count, setCount] = useState<number | null>(0),
     [resumeReady, setResumeReady] = useState(false),
@@ -44,6 +47,7 @@ export default function App() {
   const clearDownstream = () => {
     setGap(null);
     setRoadmap(null);
+    setSchedule(null);
     setResumeReady(false);
   };
   useEffect(() => {
@@ -57,10 +61,12 @@ export default function App() {
       try {
         await api.check(saved);
         const c = await api.career(saved);
+        const scheduled = await api.schedule(saved);
         if (active) {
           setSession(saved);
           setCareer(c);
-          setUsage(c.usage ?? emptyUsage);
+          setUsage(scheduled.usage ?? c.usage ?? emptyUsage);
+          setSchedule(scheduled.proposal);
           setCount(null);
           setNotice(
             "Notebook reconnected. Saved posting and résumé text cannot be retrieved. Upload your résumé again before comparing skills; dependent results will be regenerated.",
@@ -339,15 +345,42 @@ export default function App() {
               <Plan
                 gap={gap}
                 roadmap={roadmap}
+                schedule={schedule}
                 run={run}
                 onGenerate={async (constraints) => {
                   if (!session || !gap) return;
                   setRoadmap(null);
+                  setSchedule(null);
                   const saved = await api.constraints(session, constraints);
                   setUsage(saved.usage ?? emptyUsage);
                   const result = await api.plan(session, gap.version);
                   setRoadmap(result);
-                  setUsage(result.usage ?? emptyUsage);
+                  const scheduled = await api.schedule(session);
+                  setSchedule(scheduled.proposal);
+                  setUsage(scheduled.usage ?? result.usage ?? emptyUsage);
+                }}
+                onPropose={async (input: SchedulerInput) => {
+                  if (!session) throw new Error("Start a notebook before scheduling.");
+                  const saved = await api.proposeSchedule(session, input);
+                  setSchedule(saved.proposal);
+                  setUsage(saved.usage ?? emptyUsage);
+                }}
+                onApproval={async (proposalId, proposalVersion, decision) => {
+                  if (!session) throw new Error("Start a notebook before scheduling.");
+                  const saved = await api.approveSchedule(
+                    session,
+                    proposalId,
+                    proposalVersion,
+                    decision,
+                  );
+                  setSchedule(saved.proposal);
+                  setUsage(saved.usage ?? emptyUsage);
+                }}
+                onCommit={async (proposalId) => {
+                  if (!session) throw new Error("Start a notebook before scheduling.");
+                  const saved = await api.commitSchedule(session, proposalId);
+                  setSchedule(saved.proposal);
+                  setUsage(saved.usage ?? emptyUsage);
                 }}
                 onDownload={async () => {
                   if (!session || !roadmap)
