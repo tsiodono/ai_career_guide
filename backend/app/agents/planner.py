@@ -13,7 +13,11 @@ class RoadmapValidationError(ValueError):
 
 def create_roadmap(client, model, career, gap, gap_version, corrections, constraints, on_usage: Callable[[str, ResponseUsage], None] | None = None):
     prompt = (Path(__file__).resolve().parents[1] / "prompts" / "planner.md").read_text(encoding="utf-8")
-    inputs = {"confirmed_career_summary": career, "gap_analysis": gap, "gap_analysis_version": gap_version, "user_corrections": corrections, "constraints": constraints.model_dump(mode="json")}
+    planning_gap = {**gap, "field_skills": [
+        {"requirement_id": skill["requirement_id"], "description": skill["description"]}
+        for skill in gap.get("field_skills", [])
+    ]}
+    inputs = {"confirmed_career_summary": career, "gap_analysis": planning_gap, "gap_analysis_version": gap_version, "user_corrections": corrections, "constraints": constraints.model_dump(mode="json")}
     response = client.responses.parse(model=model, instructions=prompt, input=json.dumps(inputs, ensure_ascii=False), text_format=RoadmapDraft, store=False)
     if response.usage is not None and on_usage is not None:
         on_usage(response.model or model, response.usage)

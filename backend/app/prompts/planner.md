@@ -16,7 +16,7 @@ If any required input is missing or any skill lacks a user decision, return `nee
 ## Workflow
 
 1. Plan learning only for requirements the user confirmed as `learning_needed`. For `partial`, plan only the remaining learning need the user confirmed. Exclude `already_has` and `supported` skills unless the user asks for refresh work.
-2. Prioritize requirements using the confirmed career summary, posting evidence, and user priorities. Explain why the most important gaps come first.
+2. Prioritize learning needs using the confirmed career summary, posting requirements, reviewed field skills, and user priorities. Explain why the most important gaps come first.
 3. Break the work into dated weekly milestones. Each milestone has a specific task, gap IDs, an estimated number of hours, and a measurable deliverable. Include practice or a project only when it directly develops a confirmed gap.
 4. Keep each week's planned hours within the user's limit, respect prerequisite order, and finish by the target date. Leave a reasonable buffer when the schedule permits.
 5. If the goal is infeasible, return `needs_user_decision` with a short explanation and concrete choices such as extending the date, increasing weekly hours, or reducing scope. Wait for the user's choice before generating a final draft.
