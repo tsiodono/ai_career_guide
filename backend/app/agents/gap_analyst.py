@@ -41,8 +41,8 @@ def analyze_gap(client, model, career, resume, on_usage: Callable[[str, Response
     ids = [x.requirement_id for x in result.assessments]
     if len(ids) != len(set(ids)) or not set(ids).issubset(requirements):
         raise GapAnalysisValidationError("Invalid requirement IDs")
-    if not field_requirements.keys() <= set(ids):
-        raise GapAnalysisValidationError("The assessment is missing a reviewed field skill.")
+    if set(ids) != set(requirements):
+        raise GapAnalysisValidationError("The assessment is missing one or more requirements.")
     references = []
     for item in result.assessments:
         if item.requirement != requirements[item.requirement_id]:
