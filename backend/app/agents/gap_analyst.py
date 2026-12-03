@@ -4,7 +4,8 @@ import unicodedata
 from typing import Callable
 from openai.types.responses import ResponseUsage
 
-from app.schemas import GapAnalysisResult
+from app.agents.field_skill_research import research_field_skills
+from app.schemas import GapAnalysisResult, GapAnalysisWithResearch
 
 
 class GapAnalysisValidationError(ValueError):
@@ -12,10 +13,19 @@ class GapAnalysisValidationError(ValueError):
 
 
 def analyze_gap(client, model, career, resume, on_usage: Callable[[str, ResponseUsage], None] | None = None):
+    field_skills, research_status = research_field_skills(client, model, career["summary"], on_usage)
+    field_requirements = {skill.requirement_id: skill.description for skill in field_skills}
     prompt = (Path(__file__).resolve().parents[1] / "prompts" / "gap_analyst.md").read_text(encoding="utf-8")
     response = client.responses.parse(
         model=model, instructions=prompt,
-        input=json.dumps({"confirmed_career_summary": career, "resume": resume}, ensure_ascii=False),
+        input=json.dumps({
+            "confirmed_career_summary": career,
+            "resume": resume,
+            "reviewed_field_skills": [
+                {"requirement_id": requirement_id, "description": description}
+                for requirement_id, description in field_requirements.items()
+            ],
+        }, ensure_ascii=False),
         text_format=GapAnalysisResult, store=False,
     )
     if response.usage is not None and on_usage is not None:
@@ -23,13 +33,19 @@ def analyze_gap(client, model, career, resume, on_usage: Callable[[str, Response
     result = response.output_parsed
     if result is None or result.career_summary_version != career["version"]:
         raise GapAnalysisValidationError("Invalid gap analysis version or missing output")
-    requirements = {x["requirement_id"]: x for x in career["summary"]["recurring_job_requirements"]}
+    requirements = {
+        item["requirement_id"]: item["description"]
+        for item in career["summary"]["recurring_job_requirements"]
+    }
+    requirements.update(field_requirements)
     ids = [x.requirement_id for x in result.assessments]
     if len(ids) != len(set(ids)) or not set(ids).issubset(requirements):
         raise GapAnalysisValidationError("Invalid requirement IDs")
+    if not field_requirements.keys() <= set(ids):
+        raise GapAnalysisValidationError("The assessment is missing a reviewed field skill.")
     references = []
     for item in result.assessments:
-        if item.requirement != requirements[item.requirement_id]["description"]:
+        if item.requirement != requirements[item.requirement_id]:
             raise GapAnalysisValidationError("Requirement text does not match")
         if item.evidence_status in ("supported", "transferable") and not item.evidence:
             raise GapAnalysisValidationError("Assessment requires evidence")
@@ -39,7 +55,9 @@ def analyze_gap(client, model, career, resume, on_usage: Callable[[str, Response
             references.append(fact.evidence)
     for ref in references:
         validate_resume_reference(ref, resume)
-    return result
+    return GapAnalysisWithResearch(
+        **result.model_dump(), field_skills=field_skills, web_research_status=research_status,
+    )
 
 
 def normalized_source(text):
