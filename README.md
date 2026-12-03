@@ -110,6 +110,7 @@ The demo creates events on the primary calendar without attendees. Event creatio
 
 - Session and workflow data live in backend process memory and are cleared when the server restarts or the session is deleted. Use one backend worker.
 - Successful model calls record token counts and an estimated cost for supported models. Usage totals are session-scoped and reset with the session or backend process. Estimates depend on the bundled price table and can be unavailable for unlisted models.
+- The skills stage uses OpenAI web search with the confirmed role names, interests, and preferred responsibilities. A separate model call checks each cited finding for relevance, source support, and overlap with the job postings. Up to three reviewed recommendations appear with source links and go through the same résumé and user confirmation workflow. If search or review is unavailable, the app still compares the résumé with the job postings. Web search tool fees are separate from the token estimate.
 - Career, gap, roadmap, and schedule proposal generation use model output validated against backend schemas. Validation does not guarantee that the interpretation or recommendations are correct; review the results.
 - The roadmap is a learning draft, not a guarantee that a goal will be achieved. The app does not track task completion.
 - Calendar scheduling is optional and requires Google OAuth setup. It creates events only after explicit approval; it does not inspect existing events or automatically reschedule conflicts.
