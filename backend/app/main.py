@@ -35,7 +35,7 @@ from app.google_calendar_mcp import (
 from app.agents.scheduler import ScheduleValidationError, create_schedule_proposal
 from app.agents.career_analyst import (CareerAnalysisValidationError,analyze_career_interests)
 from app.schemas import (
-    GapAnalysisResult, RoadmapDraft, SkillCorrection,
+    GapAnalysisWithResearch, RoadmapDraft, SkillCorrection,
     CareerAnalysisResult,
     CareerAnalysisState,
     CareerAnswersInput,
@@ -793,7 +793,7 @@ def export_roadmap_pdf(
                              "constraints": session["planning_constraints"]})
     content = render_roadmap_pdf(
         ConfirmedCareerSummary.model_validate(snapshot["career"]),
-        GapAnalysisResult.model_validate(snapshot["gap"]),
+        GapAnalysisWithResearch.model_validate(snapshot["gap"]),
         [SkillCorrection.model_validate(c) for c in snapshot["corrections"]],
         PlanningConstraints.model_validate(snapshot["constraints"]),
         RoadmapDraft.model_validate(snapshot["roadmap"]), roadmap_version,
