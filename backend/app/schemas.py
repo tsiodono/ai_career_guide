@@ -13,7 +13,7 @@ from datetime import date, datetime, time
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 
 class SchemaModel(BaseModel):
@@ -150,6 +150,27 @@ class GapAnalysisResult(SchemaModel):
             if set(item.allowed_answers) != expected:
                 raise ValueError("each confirmation must offer all three skill choices")
         return self
+
+
+class WebSkillSource(SchemaModel):
+    title: str
+    url: HttpUrl
+
+
+class ReviewedFieldSkill(SchemaModel):
+    requirement_id: str
+    description: str
+    sources: list[WebSkillSource]
+
+
+WebResearchStatus = Literal["reviewed", "no_relevant_findings", "unavailable"]
+
+
+class GapAnalysisWithResearch(GapAnalysisResult):
+    """Gap Analyst output with web research metadata supplied by the backend."""
+
+    field_skills: list[ReviewedFieldSkill] = Field(default_factory=list)
+    web_research_status: WebResearchStatus | None = None
 
 
 class SkillCorrection(SchemaModel):
@@ -598,7 +619,7 @@ class GapCorrectionsInput(SchemaModel):
 
 class GapState(SchemaModel):
     version: int
-    analysis: GapAnalysisResult | None
+    analysis: GapAnalysisWithResearch | None
     corrections: list[SkillCorrection]
     analysis_in_progress: bool
     usage: UsageSummary
