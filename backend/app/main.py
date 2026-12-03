@@ -53,9 +53,8 @@ from app.schemas import (
     ScheduleProposal,
     ScheduleProposalRecord,
     ScheduleState,
-    ScheduleApprovalRequest,
     ScheduleExecutionResult,
-    CommitApprovedScheduleArgs,
+    CommitScheduleArgs,
     UsageStage,
     UsageStageName,
     UsageSummary,
@@ -341,8 +340,6 @@ def propose_schedule(request: SchedulerInput, session_id: str = Depends(get_curr
         session["schedule_proposal"] = ScheduleProposalRecord(
             proposal_id=str(uuid4()),
             proposal=proposal,
-            approval_status="pending",
-            approved_at=None,
             execution_status="not_started",
             execution_results=[],
         ).model_dump(mode="json")
@@ -350,43 +347,20 @@ def propose_schedule(request: SchedulerInput, session_id: str = Depends(get_curr
         return schedule_state(session)
 
 
-@app.put("/sessions/current/schedule/approval", response_model=ScheduleState)
-def approve_schedule(request: ScheduleApprovalRequest, session_id: str = Depends(get_current_session)) -> ScheduleState:
-    with session_lock:
-        session = require_session(session_id)
-        record = session.get("schedule_proposal")
-        if (record is None or record["proposal_id"] != request.proposal_id
-                or record["proposal"]["proposal_version"] != request.proposal_version
-                or record["proposal"]["status"] != "ready_for_confirmation"):
-            raise HTTPException(status_code=409, detail="Reload and review the current schedule proposal.")
-        if record["execution_status"] != "not_started":
-            raise HTTPException(status_code=409, detail="This schedule has already entered execution.")
-        if record["approval_status"] != "pending":
-            raise HTTPException(status_code=409, detail="This proposal has already been approved or rejected.")
-        if request.decision == "approve":
-            record["approval_status"] = "approved"
-            record["approved_at"] = datetime.now(timezone.utc).isoformat()
-        else:
-            record["approval_status"] = "rejected"
-        return schedule_state(session)
-
-
 @app.post("/sessions/current/schedule/commit", response_model=ScheduleState)
-def commit_approved_schedule(request: CommitApprovedScheduleArgs,
-                             session_id: str = Depends(get_current_session)) -> ScheduleState:
+def commit_schedule(request: CommitScheduleArgs,
+                    session_id: str = Depends(get_current_session)) -> ScheduleState:
     with session_lock:
         session = require_session(session_id)
         record = session.get("schedule_proposal")
         if record is None or record["proposal_id"] != request.proposal_id:
             raise HTTPException(status_code=404, detail="Schedule proposal not found.")
-        if record["approval_status"] != "approved":
-            raise HTTPException(status_code=409, detail="Approve this exact proposal before creating events.")
         if record["execution_status"] != "not_started":
             raise HTTPException(status_code=409, detail="This proposal has already been submitted; do not retry it.")
         proposal = record["proposal"]
         if (proposal["roadmap_version"] != session.get("roadmap_version")
                 or proposal["proposal_version"] != session.get("schedule_proposal_version")):
-            raise HTTPException(status_code=409, detail="This approved schedule is stale. Generate and approve a new proposal.")
+            raise HTTPException(status_code=409, detail="This schedule is stale. Generate a new proposal.")
         record["execution_status"] = "running"
         events = deepcopy(proposal["events"])
 
@@ -437,7 +411,7 @@ def commit_approved_schedule(request: CommitApprovedScheduleArgs,
     with session_lock:
         current = session.get("schedule_proposal")
         if sessions.get(session_id) is not session or current is None or current["proposal_id"] != request.proposal_id:
-            raise HTTPException(status_code=409, detail="Session changed while sending the approved schedule.")
+            raise HTTPException(status_code=409, detail="Session changed while sending the schedule.")
         current["execution_results"] = results
         if outcome_unknown:
             current["execution_status"] = "unknown"
