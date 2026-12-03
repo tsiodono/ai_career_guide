@@ -34,8 +34,12 @@ export default function Preview() {
         <Plan
           gap={gapFixture}
           roadmap={mode === "plan" ? roadmapFixture : infeasibleFixture}
+          schedule={null}
           run={run}
           onGenerate={noop}
+          onPropose={noop}
+          onApproval={noop}
+          onCommit={noop}
           onBack={() => {}}
         />
       ) : (

@@ -409,6 +409,9 @@ export function Skills({
       );
   }, [gap]);
   const analysis = gap?.analysis;
+  const fieldSkills = new Map(
+    analysis?.field_skills?.map((skill) => [skill.requirement_id, skill]),
+  );
   return (
     <>
       <Heading number="02" title="Let your experience speak.">
@@ -498,7 +501,7 @@ export function Skills({
             disabled={!resumeReady || !!gap?.analysis_in_progress}
             onClick={() =>
               void run(
-                "Comparing your résumé with the career requirements…",
+                "Researching field skills and comparing your résumé…",
                 onAnalyze,
               )
             }
@@ -509,47 +512,96 @@ export function Skills({
             <section className="assessments">
               <div className="section-label">
                 <h2>Your evidence, reviewed</h2>
-                <span>{analysis.assessments.length} requirements</span>
+                <span>{analysis.assessments.length} skills</span>
               </div>
               <p className="muted">
                 An omission from your résumé is a question, not a judgment about
                 your ability.
               </p>
-              {analysis.assessments.map((a) => (
-                <details className="assessment" key={a.requirement_id}>
-                  <summary>
-                    <div>
-                      <span className={"evidence-status " + a.evidence_status}>
-                        {
-                          {
-                            supported: "Supported",
-                            transferable: "Transferable experience",
-                            not_enough_evidence: "Needs your input",
-                          }[a.evidence_status]
-                        }
-                      </span>
-                      <h3>{a.requirement}</h3>
-                      <p>{a.rationale}</p>
-                      <small>{a.importance} priority / View evidence</small>
-                    </div>
-                  </summary>
-                  <EvidenceList evidence={a.evidence} />
-                  {gap.corrections.find(
-                    (c) => c.requirement_id === a.requirement_id,
-                  ) && (
-                    <div className="your-answer">
-                      Your answer:{" "}
-                      {
-                        labels[
-                          gap.corrections.find(
-                            (c) => c.requirement_id === a.requirement_id,
-                          )!.answer
-                        ]
-                      }
-                    </div>
-                  )}
-                </details>
-              ))}
+              {analysis.web_research_status === "unavailable" && (
+                <p className="muted">
+                  Web research is unavailable. You can continue with the skills
+                  from your postings.
+                </p>
+              )}
+              {analysis.web_research_status === "no_relevant_findings" && (
+                <p className="muted">
+                  No additional cited field skills passed review.
+                </p>
+              )}
+              {[
+                {
+                  title: "Skills from your job postings",
+                  assessments: analysis.assessments.filter(
+                    (a) => !fieldSkills.has(a.requirement_id),
+                  ),
+                },
+                {
+                  title: "Recommended skills in your field",
+                  assessments: analysis.assessments.filter((a) =>
+                    fieldSkills.has(a.requirement_id),
+                  ),
+                },
+              ]
+                .filter((group) => group.assessments.length > 0)
+                .map((group) => (
+                  <section key={group.title}>
+                    <h3>{group.title}</h3>
+                    {group.assessments.map((a) => (
+                      <details className="assessment" key={a.requirement_id}>
+                        <summary>
+                          <div>
+                            <span
+                              className={"evidence-status " + a.evidence_status}
+                            >
+                              {
+                                {
+                                  supported: "Supported",
+                                  transferable: "Transferable experience",
+                                  not_enough_evidence: "Needs your input",
+                                }[a.evidence_status]
+                              }
+                            </span>
+                            <h3>{a.requirement}</h3>
+                            <p>{a.rationale}</p>
+                            <small>
+                              {a.importance} priority / View evidence
+                            </small>
+                          </div>
+                        </summary>
+                        {fieldSkills
+                          .get(a.requirement_id)
+                          ?.sources.map((source) => (
+                            <p key={source.url}>
+                              Field source{" "}
+                              <a
+                                href={source.url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {source.title || source.url}
+                              </a>
+                            </p>
+                          ))}
+                        <EvidenceList evidence={a.evidence} />
+                        {gap.corrections.find(
+                          (c) => c.requirement_id === a.requirement_id,
+                        ) && (
+                          <div className="your-answer">
+                            Your answer:{" "}
+                            {
+                              labels[
+                                gap.corrections.find(
+                                  (c) => c.requirement_id === a.requirement_id,
+                                )!.answer
+                              ]
+                            }
+                          </div>
+                        )}
+                      </details>
+                    ))}
+                  </section>
+                ))}
               {Object.values(analysis.education).some(Boolean) && (
                 <details className="education">
                   <summary>Education found in your résumé</summary>

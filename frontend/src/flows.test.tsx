@@ -18,6 +18,12 @@ import {
 import { api, ApiError, request, exportRoadmapPdf } from "./api";
 import { postingError, currentGap, validCorrections } from "./logic";
 const noop = async () => {};
+const scheduleProps = {
+  schedule: null,
+  onPropose: noop,
+  onApproval: noop,
+  onCommit: noop,
+};
 const run = async (_s: string, work: () => Promise<void>) => {
   await work();
 };
@@ -85,6 +91,7 @@ describe("Notebook workflow", () => {
   it("shows infeasible explanations and supported constraint edits without pretend answers", () => {
     render(
       <Plan
+        {...scheduleProps}
         gap={gapFixture}
         roadmap={infeasibleFixture}
         run={run}
@@ -101,6 +108,7 @@ describe("Notebook workflow", () => {
   it("renders actual task hours and deliverables", () => {
     render(
       <Plan
+        {...scheduleProps}
         gap={gapFixture}
         roadmap={roadmapFixture}
         run={run}
@@ -162,6 +170,7 @@ describe("Application integration", () => {
     };
     const summary = {
       target_role_families: ["Application developer"],
+      interest_narrative: "Wants to build APIs and useful tools.",
       interest_themes: ["Building useful tools"],
       preferred_responsibilities: ["Build APIs"],
       uncertain_or_excluded_directions: [],
@@ -260,6 +269,7 @@ describe("Roadmap PDF", () => {
     const download = vi.fn().mockResolvedValue(undefined);
     const { rerender } = render(
       <Plan
+        {...scheduleProps}
         gap={gapFixture}
         roadmap={roadmapFixture}
         run={run}
@@ -274,6 +284,7 @@ describe("Roadmap PDF", () => {
     await waitFor(() => expect(download).toHaveBeenCalledOnce());
     rerender(
       <Plan
+        {...scheduleProps}
         gap={gapFixture}
         roadmap={infeasibleFixture}
         run={run}

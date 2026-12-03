@@ -425,7 +425,7 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
-                <small>Cost uses model-reported token usage and the bundled rate table.</small>
+                <small>Estimated token cost excludes web search tool fees.</small>
               </details>
             )}
           </footer>

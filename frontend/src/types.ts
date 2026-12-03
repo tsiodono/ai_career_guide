@@ -88,6 +88,12 @@ export interface Gap {
   analysis: {
     career_summary_version: number;
     assessments: Assessment[];
+    field_skills?: {
+      requirement_id: string;
+      description: string;
+      sources: { title: string; url: string }[];
+    }[];
+    web_research_status?: "reviewed" | "no_relevant_findings" | "unavailable" | null;
     user_confirmations_required: {
       requirement_id: string;
       prompt: string;
