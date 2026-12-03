@@ -64,7 +64,7 @@ from app.schemas import (
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-client = OpenAI(timeout=30.0, max_retries=0)
+client = OpenAI(timeout=60.0, max_retries=0)
 MODEL_NAME = os.getenv("OPENAI_MODEL")
 if not MODEL_NAME:
     raise RuntimeError("OPENAI_MODEL is missing from the environment.")
