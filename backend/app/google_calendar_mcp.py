@@ -14,8 +14,8 @@ import httpx
 import keyring
 
 
-# This client uses the application's explicit approval UI and does not implement
-# MCP form elicitation, so use Google's self-mode endpoint for the tool calls.
+# This client is called only after the user starts calendar creation in the app
+# and does not implement MCP form elicitation, so use Google's self-mode endpoint.
 MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1self"
 REDIRECT_URI = os.getenv(
     "GOOGLE_CALENDAR_MCP_REDIRECT_URI",
