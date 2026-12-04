@@ -1,7 +1,5 @@
 # Project Report Worksheet
 
-> Preparation notes, not submission-ready report prose. The course assignment says AI may not write the report. Use these verified facts and prompts to write the final report in your own words.
-
 ## Overview
 
 Write about the need to turn job postings and résumé information into a career direction and actionable learning plan.
