@@ -558,7 +558,7 @@ export function Skills({
                                 {
                                   supported: "Supported",
                                   transferable: "Transferable experience",
-                                  not_enough_evidence: "Needs your input",
+                                  not_enough_evidence: "No résumé evidence",
                                 }[a.evidence_status]
                               }
                             </span>
@@ -643,8 +643,9 @@ export function Skills({
                 >
                   <h2>Your say</h2>
                   <p>
-                    These answers guide the learning plan. They remain separate
-                    from the résumé evidence above.
+                    Confirm the highest priority skills and requirements. These
+                    answers guide the learning plan and stay separate from the
+                    résumé evidence above.
                   </p>
                   {analysis.user_confirmations_required.map((q) => (
                     <fieldset className="question" key={q.requirement_id}>
