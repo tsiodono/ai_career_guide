@@ -33,6 +33,8 @@ def analyze_gap(client, model, career, resume, on_usage: Callable[[str, Response
     result = response.output_parsed
     if result is None or result.career_summary_version != career["version"]:
         raise GapAnalysisValidationError("Invalid gap analysis version or missing output")
+    # Graduation dates are intentionally outside the gap analysis and planning scope.
+    result.education.graduation_date = None
     requirements = {
         item["requirement_id"]: item["description"]
         for item in career["summary"]["recurring_job_requirements"]
@@ -50,7 +52,7 @@ def analyze_gap(client, model, career, resume, on_usage: Callable[[str, Response
         if item.evidence_status in ("supported", "transferable") and not item.evidence:
             raise GapAnalysisValidationError("Assessment requires evidence")
         references.extend(item.evidence)
-    for fact in (result.education.university, result.education.degree, result.education.major_or_field, result.education.graduation_date):
+    for fact in (result.education.university, result.education.degree, result.education.major_or_field):
         if fact is not None:
             references.append(fact.evidence)
     for ref in references:
