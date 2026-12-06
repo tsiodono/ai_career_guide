@@ -141,10 +141,18 @@ class GapAnalysisResult(SchemaModel):
         confirmation_ids = [item.requirement_id for item in self.user_confirmations_required]
         if len(confirmation_ids) != len(set(confirmation_ids)):
             raise ValueError("each requirement can have only one confirmation prompt")
-        if set(confirmation_ids) != unverified:
+        if len(confirmation_ids) > 5:
+            raise ValueError("at most five skill confirmation prompts are allowed")
+        if not set(confirmation_ids).issubset(unverified):
             raise ValueError(
-                "confirmation prompts must cover exactly the not_enough_evidence assessments"
+                "confirmation prompts must refer to not_enough_evidence assessments"
             )
+        assessments_by_id = {item.requirement_id: item for item in self.assessments}
+        if any(
+            assessments_by_id[item.requirement_id].importance == "low"
+            for item in self.user_confirmations_required
+        ):
+            raise ValueError("confirmation prompts must focus on high- or medium-priority requirements")
         expected = {"already_has", "partial", "learning_needed"}
         for item in self.user_confirmations_required:
             if set(item.allowed_answers) != expected:
