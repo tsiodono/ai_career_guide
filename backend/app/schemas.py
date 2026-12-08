@@ -132,31 +132,34 @@ class GapAnalysisResult(SchemaModel):
     uncertainties: list[str]
 
     @model_validator(mode="after")
-    def confirmations_match_unverified_assessments(self) -> GapAnalysisResult:
-        unverified = {
+    def normalize_confirmation_prompts(self) -> GapAnalysisResult:
+        eligible = {
             item.requirement_id
             for item in self.assessments
             if item.evidence_status == "not_enough_evidence"
+            and item.importance in ("high", "medium")
         }
-        confirmation_ids = [item.requirement_id for item in self.user_confirmations_required]
-        if len(confirmation_ids) != len(set(confirmation_ids)):
-            raise ValueError("each requirement can have only one confirmation prompt")
-        if len(confirmation_ids) > 5:
-            raise ValueError("at most five skill confirmation prompts are allowed")
-        if not set(confirmation_ids).issubset(unverified):
-            raise ValueError(
-                "confirmation prompts must refer to not_enough_evidence assessments"
+        allowed_answers: list[SkillSelfAssessment] = [
+            "already_has",
+            "partial",
+            "learning_needed",
+        ]
+        confirmations = []
+        seen: set[str] = set()
+
+        for prompt in self.user_confirmations_required:
+            requirement_id = prompt.requirement_id
+            if requirement_id not in eligible or requirement_id in seen:
+                continue
+
+            seen.add(requirement_id)
+            confirmations.append(
+                prompt.model_copy(update={"allowed_answers": allowed_answers})
             )
-        assessments_by_id = {item.requirement_id: item for item in self.assessments}
-        if any(
-            assessments_by_id[item.requirement_id].importance == "low"
-            for item in self.user_confirmations_required
-        ):
-            raise ValueError("confirmation prompts must focus on high- or medium-priority requirements")
-        expected = {"already_has", "partial", "learning_needed"}
-        for item in self.user_confirmations_required:
-            if set(item.allowed_answers) != expected:
-                raise ValueError("each confirmation must offer all three skill choices")
+            if len(confirmations) == 5:
+                break
+
+        self.user_confirmations_required = confirmations
         return self
 
 
